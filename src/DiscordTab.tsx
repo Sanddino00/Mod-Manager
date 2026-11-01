@@ -26,23 +26,9 @@ type DownloadInstallResult = {
   preview_path: string | null;
 };
 
-type NativeDownloadEventPayload = {
-  source: "discord" | "arca";
-  url: string;
-  fileName?: string | null;
-  path?: string | null;
-  success?: boolean;
+type ExternalOpenErrorPayload = {
+  error: string;
 };
-
-function deriveNameFromUrl(url: string, fallback = "download"): string {
-  try {
-    const parsed = new URL(url);
-    const file = decodeURIComponent(parsed.pathname.split("/").pop() || "").trim();
-    return file || fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 function deriveModName(fileName: string): string {
   return fileName
@@ -51,9 +37,7 @@ function deriveModName(fileName: string): string {
     .trim() || "Imported Mod";
 }
 
-// Discord is embedded like a real browser tab (via Rust, not the JS Webview API) so its own
-// `on_download` hook can capture attachment downloads into the managed folder. Any second-tab
-// link Discord tries to open is handed off to the user's real default browser instead.
+// Discord browsing is embedded, but file and image downloads are delegated to the system browser.
 export function DiscordTab({ rememberWebSessions = true, gameModRoot, onDownloadEvent }: Props) {
   const [browserUrl, setBrowserUrl] = useState("https://discord.com/app");
   const [addressInput, setAddressInput] = useState("https://discord.com/app");
@@ -62,7 +46,6 @@ export function DiscordTab({ rememberWebSessions = true, gameModRoot, onDownload
   const [nativeError, setNativeError] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [localInstallStatus, setLocalInstallStatus] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
   const [installingLocalArchive, setInstallingLocalArchive] = useState(false);
   const [downloadsFolder, setDownloadsFolder] = useState<string>("C:/Users/Public/Downloads");
   const [profileId] = useState(() => `discord-profile-temp-${Date.now()}-${Math.floor(Math.random() * 10000)}`);
@@ -105,21 +88,6 @@ export function DiscordTab({ rememberWebSessions = true, gameModRoot, onDownload
 
     return Array.isArray(picked) ? picked[0] ?? null : picked;
   }, [gameModRoot]);
-
-  const pickDownloadFolder = useCallback(async (): Promise<string | null> => {
-    const picked = await open({
-      directory: true,
-      multiple: false,
-      defaultPath: downloadsFolder || undefined,
-      title: "Select Discord download folder",
-    });
-
-    if (!picked) {
-      return null;
-    }
-
-    return Array.isArray(picked) ? picked[0] ?? null : picked;
-  }, [downloadsFolder]);
 
   const pickOptionalPreviewImage = useCallback(async (): Promise<string | null> => {
     const picked = await open({
@@ -396,83 +364,24 @@ export function DiscordTab({ rememberWebSessions = true, gameModRoot, onDownload
 
   useEffect(() => {
     let disposed = false;
-    let unlistenStarted: (() => void) | null = null;
-    let unlistenFinished: (() => void) | null = null;
-
-    void listen<NativeDownloadEventPayload>("mod-manager-web-download-started", (event) => {
-      if (disposed || event.payload.source !== "discord") {
-        return;
-      }
-      const fileName = event.payload.fileName || deriveNameFromUrl(event.payload.url, "download");
-      setDownloading(true);
-      setDownloadError(null);
-      setLocalInstallStatus(null);
-      onDownloadEvent?.({
-        kind: "start",
-        source: "discord",
-        id: `${Date.now()}-${Math.floor(Math.random() * 10000)}`,
-        modName: deriveModName(fileName),
-        fileName,
-        destinationPath: downloadsFolder,
-      });
-    }).then((fn) => {
-      if (disposed) {
-        void fn();
-        return;
-      }
-      unlistenStarted = fn;
-    });
-
-    void listen<NativeDownloadEventPayload>("mod-manager-web-download-finished", (event) => {
-      if (disposed || event.payload.source !== "discord") {
-        return;
-      }
-      const fileName = event.payload.fileName || deriveNameFromUrl(event.payload.url, "download");
-      const requestId = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-      setDownloading(false);
-
-      if (event.payload.success && event.payload.path) {
-        setLocalInstallStatus(`Downloaded ${fileName} to ${downloadsFolder}.`);
-        onDownloadEvent?.({
-          kind: "success",
-          source: "discord",
-          id: requestId,
-          modName: deriveModName(fileName),
-          fileName,
-          destinationPath: downloadsFolder,
-          installedPath: event.payload.path,
-          previewPath: null,
-        });
-      } else {
-        setDownloadError(`Download failed for ${fileName}.`);
-        onDownloadEvent?.({
-          kind: "error",
-          source: "discord",
-          id: requestId,
-          modName: deriveModName(fileName),
-          fileName,
-          destinationPath: downloadsFolder,
-          message: "Download failed.",
-        });
+    let unlisten: (() => void) | null = null;
+    void listen<ExternalOpenErrorPayload>("mod-manager-discord-external-open-error", (event) => {
+      if (!disposed) {
+        setDownloadError(`Could not open the Discord download in your browser: ${event.payload.error}`);
       }
     }).then((fn) => {
       if (disposed) {
         void fn();
         return;
       }
-      unlistenFinished = fn;
+      unlisten = fn;
     });
 
     return () => {
       disposed = true;
-      if (unlistenStarted) {
-        void unlistenStarted();
-      }
-      if (unlistenFinished) {
-        void unlistenFinished();
-      }
+      unlisten?.();
     };
-  }, [downloadsFolder, onDownloadEvent]);
+  }, []);
 
   return (
     <section className="mt-4 rounded-[28px] border border-white/10 bg-slate-950/40 p-6 shadow-[0_20px_80px_rgba(2,6,23,0.35)]">
@@ -492,20 +401,6 @@ export function DiscordTab({ rememberWebSessions = true, gameModRoot, onDownload
           >
             <Download className="h-4 w-4" />
             {installingLocalArchive ? "Installing..." : "Install Downloaded File"}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void (async () => {
-                const picked = await pickDownloadFolder();
-                if (picked) {
-                  setDownloadsFolder(picked);
-                }
-              })();
-            }}
-            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/8 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-white/12"
-          >
-            Download Folder
           </button>
           <button
             type="button"
@@ -607,12 +502,11 @@ export function DiscordTab({ rememberWebSessions = true, gameModRoot, onDownload
       </div>
 
       {nativeError ? <p className="mt-2 text-xs text-amber-200/90">Native webview error: {nativeError}</p> : null}
-      {downloading ? <p className="mt-2 text-xs text-cyan-100/90">Downloading...</p> : null}
       {downloadError ? <p className="mt-2 text-xs text-rose-200/90">Download failed: {downloadError}</p> : null}
       {localInstallStatus ? <p className="mt-2 text-xs text-emerald-200/90">{localInstallStatus}</p> : null}
       <p className="mt-2 text-xs text-slate-300/85">
-        Downloads inside Discord land in your download folder automatically. Any link Discord tries to
-        open in a new tab opens in your real browser instead (needed for logins/CDN sessions).
+        Discord file and image downloads open in your default browser. The browser controls where those
+        downloads are saved; use its download settings to change the destination.
       </p>
     </section>
   );

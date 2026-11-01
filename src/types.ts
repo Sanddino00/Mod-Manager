@@ -50,11 +50,14 @@ export interface Settings {
   arca_saved_password: string;
   dev_mode: boolean;
   dev_show_install_repair: boolean;
+  dev_show_presets: boolean;
+  dev_show_model_viewer: boolean;
   dev_use_image_background: boolean;
   dev_use_all_backgrounds: boolean;
   last_release_tag: string | null;
   install_path_info: string | null;
   last_selected_game: GameKey;
+  game_selector_position: "left" | "right";
   window_width: number;
   window_height: number;
   window_x: number;
@@ -173,12 +176,32 @@ export interface IniToggleEntry {
   name: string;
   key: string;
   back: string | null;
+  ini_path: string;
 }
 
 export interface ModDetailSummary {
   mod_path: string;
   ini_path: string | null;
   toggles: IniToggleEntry[];
+}
+
+export interface GameModPresetEntry {
+  path: string;
+  enabled: boolean;
+}
+
+export interface GameModPreset {
+  id: string;
+  game: string;
+  name: string;
+  mods: GameModPresetEntry[];
+}
+
+export interface ModTogglePreset {
+  id: string;
+  mod_path: string;
+  name: string;
+  values: Record<string, string>;
 }
 
 export type PreviewImageExtension = "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif";

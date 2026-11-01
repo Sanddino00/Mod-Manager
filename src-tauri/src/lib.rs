@@ -170,6 +170,7 @@ struct IniToggleEntry {
     key: String,
     back: Option<String>,
     vars: Vec<IniToggleVar>,
+    ini_path: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -177,6 +178,29 @@ struct ModDetailSummary {
     mod_path: String,
     ini_path: Option<String>,
     toggles: Vec<IniToggleEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameModPresetEntry {
+    path: String,
+    enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameModPreset {
+    id: String,
+    game: String,
+    name: String,
+    #[serde(default)]
+    mods: Vec<GameModPresetEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ModTogglePreset {
+    id: String,
+    mod_path: String,
+    name: String,
+    values: HashMap<String, String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -693,6 +717,7 @@ fn extract_ini_toggle_entries(ini_path: &Path) -> Vec<IniToggleEntry> {
                 key,
                 back: current_back.take(),
                 vars: std::mem::take(current_vars),
+                ini_path: normalize_path(ini_path),
             });
         } else {
             current_name.take();
@@ -1270,6 +1295,8 @@ fn default_settings(base_dir: &Path) -> Value {
         "arca_saved_password": "",
         "dev_mode": false,
         "dev_show_install_repair": false,
+        "dev_show_presets": false,
+        "dev_show_model_viewer": false,
         "dev_use_image_background": false,
         "dev_use_all_backgrounds": false,
         "last_release_tag": Value::Null,
@@ -1279,6 +1306,7 @@ fn default_settings(base_dir: &Path) -> Value {
         "resources_last_download_url": Value::Null,
         "install_path_info": Value::Null,
         "last_selected_game": "gi",
+        "game_selector_position": "right",
         "window_width": 1200,
         "window_height": 800,
         "window_x": 100,
@@ -1758,6 +1786,19 @@ fn toggle_mod_folder(path: String) -> Result<String, String> {
         return Err("Mod folder not found".to_string());
     }
 
+    let is_disabled = current_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.starts_with("DISABLED_"))
+        .unwrap_or(false);
+    set_mod_folder_enabled(&current_path, is_disabled).map(|path| normalize_path(&path))
+}
+
+fn set_mod_folder_enabled(current_path: &Path, enable: bool) -> Result<PathBuf, String> {
+    if !current_path.is_dir() {
+        return Err(format!("Mod folder not found: {}", current_path.display()));
+    }
+
     let parent = current_path
         .parent()
         .ok_or_else(|| "Cannot toggle root folder".to_string())?;
@@ -1765,6 +1806,11 @@ fn toggle_mod_folder(path: String) -> Result<String, String> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "Invalid folder name".to_string())?;
+
+    let currently_disabled = folder_name.starts_with("DISABLED_");
+    if currently_disabled == !enable {
+        return Ok(current_path.to_path_buf());
+    }
 
     let next_name = if let Some(stripped) = folder_name.strip_prefix("DISABLED_") {
         let base = strip_disabled_duplicate_prefix(stripped).to_string();
@@ -1775,7 +1821,7 @@ fn toggle_mod_folder(path: String) -> Result<String, String> {
 
     let next_path = parent.join(next_name);
     fs::rename(&current_path, &next_path).map_err(|err| err.to_string())?;
-    Ok(normalize_path(&next_path))
+    Ok(next_path)
 }
 
 #[tauri::command]
@@ -1859,8 +1905,7 @@ fn unique_download_destination(dir: &Path, file_name: &std::ffi::OsStr) -> PathB
 }
 
 // Handles the real WebView2/WKWebView download flow so Discord attachment CDNs and
-// Arca.live cloud-storage downloads land in the app's managed folder, regardless of
-// whether the site triggers them via a link, redirect, or JS confirm button.
+// Arca.live cloud-storage downloads can be routed to their intended download handler.
 fn handle_browser_download(
     app: &tauri::AppHandle,
     source: &str,
@@ -1869,47 +1914,43 @@ fn handle_browser_download(
 ) -> bool {
     match event {
         tauri::webview::DownloadEvent::Requested { url, destination } => {
-            let _ = fs::create_dir_all(downloads_dir);
+            if source == "discord" {
+                let result = if matches!(url.scheme(), "http" | "https") {
+                    app.opener()
+                        .open_url(url.to_string(), None::<&str>)
+                        .map_err(|err| err.to_string())
+                } else {
+                    Err(format!(
+                        "Unsupported Discord download URL scheme: {}",
+                        url.scheme()
+                    ))
+                };
+                if let Err(error) = result {
+                    let _ = app.emit(
+                        "mod-manager-discord-external-open-error",
+                        json!({ "error": error }),
+                    );
+                }
+                return false;
+            }
+
             let file_name = destination
                 .file_name()
                 .map(|name| name.to_os_string())
                 .unwrap_or_else(|| std::ffi::OsString::from("download.bin"));
             let resolved = unique_download_destination(downloads_dir, &file_name);
 
-            let _ = app.emit(
-                "mod-manager-web-download-started",
-                json!({
-                    "source": source,
-                    "url": url.to_string(),
-                    "fileName": resolved.file_name().and_then(|n| n.to_str()),
-                    "path": resolved.to_str(),
-                }),
-            );
-
+            let _ = fs::create_dir_all(downloads_dir);
             *destination = resolved;
             true
         }
-        tauri::webview::DownloadEvent::Finished { url, path, success } => {
-            let payload = json!({
-                "source": source,
-                "url": url.to_string(),
-                "fileName": path.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
-                "path": path.as_ref().and_then(|p| p.to_str()),
-                "success": success,
-            });
-            let _ = app.emit("mod-manager-web-download-finished", payload);
-            true
-        }
+        tauri::webview::DownloadEvent::Finished { .. } => true,
         _ => true,
     }
 }
 
-// Creates the embedded Discord/Arca browser panel via Rust (instead of the JS Webview API) so
-// real `on_download` hooks can be attached, giving the tab genuine in-app download handling.
-// `on_new_window` is deliberately NOT used to build another window/webview: that callback runs
-// on the main UI thread, and building a window there self-deadlocks the whole app. Instead any
-// second-tab/popup request is handed off to the system's real default browser (which also has
-// the user's actual login/session for that site).
+// Creates the embedded Discord/Arca browser panel via Rust to support site-specific download
+// routing and the managed download folder used by Arca.
 #[tauri::command]
 async fn create_managed_browser_webview(
     app: tauri::AppHandle,
@@ -1943,8 +1984,8 @@ async fn create_managed_browser_webview(
     let download_app = app.clone();
     let download_source = source.clone();
     let download_dir = downloads_dir.clone();
-
     let newwin_app = app.clone();
+    let newwin_source = source.clone();
 
     // `add_child` hops to the main thread and blocks for the result, so this must run off
     // whatever thread is dispatching this command to avoid a self-deadlock on the UI thread.
@@ -1955,9 +1996,29 @@ async fn create_managed_browser_webview(
                     handle_browser_download(&download_app, &download_source, &download_dir, event)
                 })
                 .on_new_window(move |new_url, _features| {
-                    let _ = newwin_app
-                        .opener()
-                        .open_url(new_url.to_string(), None::<&str>);
+                    if newwin_source == "discord" {
+                        let result = if matches!(new_url.scheme(), "http" | "https") {
+                            newwin_app
+                                .opener()
+                                .open_url(new_url.to_string(), None::<&str>)
+                                .map_err(|err| err.to_string())
+                        } else {
+                            Err(format!(
+                                "Unsupported Discord link scheme: {}",
+                                new_url.scheme()
+                            ))
+                        };
+                        if let Err(error) = result {
+                            let _ = newwin_app.emit(
+                                "mod-manager-discord-external-open-error",
+                                json!({ "error": error }),
+                            );
+                        }
+                    } else {
+                        let _ = newwin_app
+                            .opener()
+                            .open_url(new_url.to_string(), None::<&str>);
+                    }
                     tauri::webview::NewWindowResponse::Deny
                 });
 
@@ -2369,10 +2430,13 @@ fn load_mod_details(path: String) -> Result<ModDetailSummary, String> {
     }
 
     let ini_path = find_first_ini_file(&mod_path);
-    let toggles = ini_path
-        .as_ref()
-        .map(|value| extract_ini_toggle_entries(value))
-        .unwrap_or_default();
+    let mut ini_files = Vec::new();
+    collect_ini_files_recursive(&mod_path, &mut ini_files)?;
+    ini_files.sort();
+    let toggles = ini_files
+        .iter()
+        .flat_map(|file| extract_ini_toggle_entries(file))
+        .collect();
 
     Ok(ModDetailSummary {
         mod_path: normalize_path(&mod_path),
@@ -6530,6 +6594,239 @@ fn batch_toggle_mods(item_path: String, enable: bool) -> Result<usize, String> {
     Ok(changed)
 }
 
+fn read_json_records<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Vec<T>, String> {
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    serde_json::from_str(&raw).map_err(|err| format!("Could not parse {}: {err}", path.display()))
+}
+
+fn read_game_mod_presets(path: &Path) -> Result<Vec<GameModPreset>, String> {
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let records = serde_json::from_str::<Vec<Value>>(&raw)
+        .map_err(|err| format!("Could not parse {}: {err}", path.display()))?;
+    records
+        .into_iter()
+        .filter(|record| record.get("mods").is_some())
+        .map(|record| {
+            serde_json::from_value(record)
+                .map_err(|err| format!("Could not parse game preset in {}: {err}", path.display()))
+        })
+        .collect()
+}
+
+fn write_json_records<T: Serialize>(path: &Path, records: &[T]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(records).map_err(|err| err.to_string())?;
+    fs::write(path, body).map_err(|err| err.to_string())
+}
+
+fn next_preset_id() -> String {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or_default();
+    format!(
+        "{timestamp}-{}",
+        RELAY_REQUEST_COUNTER.fetch_add(1, Ordering::SeqCst)
+    )
+}
+
+fn normalize_toggle_preset_path(path: &Path) -> String {
+    let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+        return normalize_path(path);
+    };
+    let normalized_name = name
+        .get(..9)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("DISABLED_"))
+        .map(|_| &name[9..])
+        .unwrap_or(name);
+    normalize_path(&path.with_file_name(normalized_name))
+}
+
+fn stable_game_mod_path(path: &Path, mod_root: &Path) -> Result<String, String> {
+    let relative = path.strip_prefix(mod_root).map_err(|_| {
+        format!(
+            "Mod path is outside the configured game folder: {}",
+            path.display()
+        )
+    })?;
+    let mut components = relative
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().to_string())
+        .collect::<Vec<_>>();
+    if let Some(name) = components.last_mut() {
+        if let Some(enabled_name) = name.strip_prefix("DISABLED_") {
+            *name = enabled_name.to_string();
+        }
+    }
+    Ok(components.join("/").to_ascii_lowercase())
+}
+
+fn collect_game_mod_directories(mod_root: &Path) -> Result<Vec<(PathBuf, String, bool)>, String> {
+    if !mod_root.is_dir() {
+        return Err(format!("Game mod folder not found: {}", mod_root.display()));
+    }
+    let mut result = Vec::new();
+    for category in CATEGORY_KEYS {
+        let category_dir = mod_root.join(category_folder_name(category));
+        if !category_dir.is_dir() {
+            continue;
+        }
+        if category.eq_ignore_ascii_case("buffervalues") {
+            for entry in fs::read_dir(&category_dir).map_err(|err| err.to_string())? {
+                let entry = entry.map_err(|err| err.to_string())?;
+                let path = entry.path();
+                if path.is_dir() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    let enabled = !name.starts_with("DISABLED_");
+                    result.push((
+                        path.clone(),
+                        stable_game_mod_path(&path, mod_root)?,
+                        enabled,
+                    ));
+                }
+            }
+            continue;
+        }
+
+        for item_entry in fs::read_dir(&category_dir).map_err(|err| err.to_string())? {
+            let item_entry = item_entry.map_err(|err| err.to_string())?;
+            let item_dir = item_entry.path();
+            if !item_dir.is_dir() {
+                continue;
+            }
+            for mod_entry in fs::read_dir(&item_dir).map_err(|err| err.to_string())? {
+                let mod_entry = mod_entry.map_err(|err| err.to_string())?;
+                let path = mod_entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = mod_entry.file_name().to_string_lossy().to_string();
+                let enabled = !name.starts_with("DISABLED_");
+                result.push((
+                    path.clone(),
+                    stable_game_mod_path(&path, mod_root)?,
+                    enabled,
+                ));
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn apply_game_mod_states(
+    mod_root: &Path,
+    saved_mods: &[GameModPresetEntry],
+) -> Result<usize, String> {
+    let desired = saved_mods
+        .iter()
+        .map(|entry| (entry.path.to_ascii_lowercase(), entry.enabled))
+        .collect::<HashMap<_, _>>();
+    let directories = collect_game_mod_directories(mod_root)?;
+    let mut changed = 0;
+    for (path, stable_path, currently_enabled) in directories {
+        let should_enable = desired.get(&stable_path).copied().unwrap_or(false);
+        if currently_enabled != should_enable {
+            set_mod_folder_enabled(&path, should_enable)?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+#[tauri::command]
+fn load_game_mod_presets(game: String) -> Result<Vec<GameModPreset>, String> {
+    if !STOCK_GAME_KEYS.contains(&game.as_str()) {
+        return Err(format!("Unknown game: {game}"));
+    }
+    let path = resolve_resources_dir()?.join("presets.json");
+    Ok(read_game_mod_presets(&path)?
+        .into_iter()
+        .filter(|preset| preset.game == game)
+        .collect())
+}
+
+#[tauri::command]
+fn save_game_mod_preset(
+    game: String,
+    mod_root: String,
+    name: String,
+) -> Result<GameModPreset, String> {
+    if !STOCK_GAME_KEYS.contains(&game.as_str()) {
+        return Err(format!("Unknown game: {game}"));
+    }
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Preset name cannot be empty.".to_string());
+    }
+
+    let mod_root = PathBuf::from(&mod_root);
+    let directories = collect_game_mod_directories(&mod_root)?;
+    let mods = directories
+        .into_iter()
+        .map(|(_, path, enabled)| GameModPresetEntry { path, enabled })
+        .collect::<Vec<_>>();
+    let resources_dir = resolve_resources_dir()?;
+    let path = resources_dir.join("presets.json");
+    let mut presets = read_game_mod_presets(&path)?;
+
+    let existing = presets
+        .iter_mut()
+        .find(|preset| preset.game == game && preset.name.eq_ignore_ascii_case(name));
+    let preset = if let Some(existing) = existing {
+        existing.mods = mods;
+        existing.clone()
+    } else {
+        let preset = GameModPreset {
+            id: next_preset_id(),
+            game,
+            name: name.to_string(),
+            mods,
+        };
+        presets.push(preset.clone());
+        preset
+    };
+    write_json_records(&path, &presets)?;
+    Ok(preset)
+}
+
+#[tauri::command]
+fn delete_game_mod_preset(id: String) -> Result<(), String> {
+    let path = resolve_resources_dir()?.join("presets.json");
+    let mut presets = read_game_mod_presets(&path)?;
+    let previous_len = presets.len();
+    presets.retain(|preset| preset.id != id);
+    if presets.len() != previous_len {
+        write_json_records(&path, &presets)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn apply_game_mod_preset(
+    game: String,
+    mod_root: String,
+    preset_id: String,
+) -> Result<usize, String> {
+    if !STOCK_GAME_KEYS.contains(&game.as_str()) {
+        return Err(format!("Unknown game: {game}"));
+    }
+    let mod_root = PathBuf::from(&mod_root);
+    let path = resolve_resources_dir()?.join("presets.json");
+    let preset = read_game_mod_presets(&path)?
+        .into_iter()
+        .find(|preset| preset.id == preset_id && preset.game == game)
+        .ok_or_else(|| "The selected game preset was not found.".to_string())?;
+    apply_game_mod_states(&mod_root, &preset.mods)
+}
+
 fn find_mods_root(path: &Path) -> Option<PathBuf> {
     let mut current = Some(path);
     while let Some(node) = current {
@@ -6634,6 +6931,163 @@ fn parse_master_swapkeys(content: &str) -> (HashMap<String, String>, HashMap<Str
     (by_path, by_namespace)
 }
 
+fn normalize_master_assignment_key(lhs: &str) -> String {
+    let mut key = lhs.trim().replace('/', "\\").to_ascii_lowercase();
+    if let Some(stripped) = key.strip_prefix("global ") {
+        key = stripped.trim().to_string();
+    }
+    if let Some(stripped) = key.strip_prefix('$') {
+        key = stripped.to_string();
+    }
+    if let Some(stripped) = key.strip_prefix('\\') {
+        key = stripped.to_string();
+    }
+    key
+}
+
+fn master_assignment_aliases(key: &str) -> Vec<String> {
+    let mut aliases = vec![key.replace('\\', ".")];
+    if let Some(suffix) = key.strip_prefix("mods\\") {
+        aliases.push(suffix.to_string());
+        aliases.push(suffix.replace('\\', "."));
+    }
+    aliases
+}
+
+fn find_master_key_for_lookup(content: &str, lookup: &str) -> Option<String> {
+    let lookup = lookup.to_ascii_lowercase();
+    content.lines().find_map(|line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+            return None;
+        }
+        let (lhs, _) = trimmed.split_once('=')?;
+        let key = normalize_master_assignment_key(lhs);
+        master_assignment_aliases(&key)
+            .iter()
+            .any(|alias| alias == &lookup)
+            .then_some(key)
+    })
+}
+
+fn resolve_mods_root_for_mod(
+    mod_dir: &Path,
+    game_mod_root: Option<&str>,
+) -> Result<PathBuf, String> {
+    if let Some(root) = game_mod_root.map(str::trim).filter(|root| !root.is_empty()) {
+        let root_path = PathBuf::from(root);
+        let is_mods = root_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.eq_ignore_ascii_case("mods"))
+            .unwrap_or(false);
+        if is_mods {
+            return Ok(root_path);
+        }
+        return find_mods_root(&root_path).ok_or_else(|| {
+            "Could not resolve selected game Mods folder from mod root.".to_string()
+        });
+    }
+    find_mods_root(mod_dir)
+        .ok_or_else(|| "Could not find parent Mods folder from selected mod path.".to_string())
+}
+
+fn collect_mod_toggle_values(
+    mod_dir: &Path,
+    mods_root: &Path,
+    master_content: &str,
+) -> Result<HashMap<String, String>, String> {
+    let (mapping_by_path, mapping_by_namespace) = parse_master_swapkeys(master_content);
+    let mut ini_files = Vec::new();
+    collect_ini_files_recursive(mod_dir, &mut ini_files)?;
+    ini_files.sort();
+    let mut values = HashMap::new();
+
+    for ini_path in ini_files {
+        let raw = fs::read_to_string(&ini_path).map_err(|err| err.to_string())?;
+        let namespace =
+            extract_namespace(&raw).map(|name| name.replace(['\\', '/'], ".").to_ascii_lowercase());
+        let relative_file = ini_path
+            .strip_prefix(mods_root)
+            .map_err(|err| err.to_string())?
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+
+        for line in raw.lines() {
+            let trimmed = line.trim_start();
+            if !trimmed.to_ascii_lowercase().starts_with("global persist $") {
+                continue;
+            }
+            let Some((lhs, _)) = trimmed["global persist $".len()..].split_once('=') else {
+                continue;
+            };
+            let variable = lhs.trim().to_ascii_lowercase();
+            if variable.is_empty() {
+                continue;
+            }
+            let lookup = if let Some(namespace) = &namespace {
+                let key = format!("{namespace}.{variable}");
+                mapping_by_namespace.get(&key).map(|value| (key, value))
+            } else {
+                let key = format!("{relative_file}\\{variable}");
+                mapping_by_path.get(&key).map(|value| (key, value))
+            };
+            if let Some((lookup, value)) = lookup {
+                if let Some(master_key) = find_master_key_for_lookup(master_content, &lookup) {
+                    values.insert(master_key, value.clone());
+                }
+            }
+        }
+    }
+
+    Ok(values)
+}
+
+fn apply_master_toggle_values(
+    master_path: &Path,
+    values: &HashMap<String, String>,
+) -> Result<usize, String> {
+    let raw = fs::read_to_string(master_path).map_err(|err| err.to_string())?;
+    let mut changed = 0;
+    let mut lines = Vec::with_capacity(raw.lines().count());
+    for line in raw.lines() {
+        let uncommented_end = line
+            .char_indices()
+            .filter(|(_, ch)| *ch == ';' || *ch == '#')
+            .map(|(index, _)| index)
+            .min()
+            .unwrap_or(line.len());
+        let assignment = &line[..uncommented_end];
+        if let Some((lhs, rhs)) = assignment.split_once('=') {
+            let key = normalize_master_assignment_key(lhs);
+            if let Some(value) = values.get(&key) {
+                let value = value.trim();
+                if value.is_empty()
+                    || value
+                        .chars()
+                        .any(|ch| ch.is_whitespace() || ch == ';' || ch == '#')
+                {
+                    return Err(format!("Invalid persisted toggle value for '{key}'."));
+                }
+                let current_value = rhs.trim();
+                if current_value != value {
+                    let comment = &line[uncommented_end..];
+                    lines.push(format!("{}= {}{}", lhs.trim_end(), value, comment));
+                    changed += 1;
+                    continue;
+                }
+            }
+        }
+        lines.push(line.to_string());
+    }
+
+    if changed > 0 {
+        fs::write(master_path, lines.join("\n")).map_err(|err| err.to_string())?;
+    }
+    Ok(changed)
+}
+
 #[tauri::command]
 fn sync_global_persist_for_mod(
     mod_path: String,
@@ -6644,30 +7098,7 @@ fn sync_global_persist_for_mod(
         return Err(format!("Mod folder not found: {mod_path}"));
     }
 
-    let mods_root = if let Some(raw_root) = game_mod_root
-        .as_ref()
-        .map(|v| v.trim())
-        .filter(|v| !v.is_empty())
-    {
-        let root_path = PathBuf::from(raw_root);
-        let is_mods = root_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(|name| name.eq_ignore_ascii_case("mods"))
-            .unwrap_or(false);
-
-        if is_mods {
-            root_path
-        } else {
-            find_mods_root(&root_path).ok_or_else(|| {
-                "Could not resolve selected game Mods folder from mod root.".to_string()
-            })?
-        }
-    } else {
-        find_mods_root(&mod_dir).ok_or_else(|| {
-            "Could not find parent Mods folder from selected mod path.".to_string()
-        })?
-    };
+    let mods_root = resolve_mods_root_for_mod(&mod_dir, game_mod_root.as_deref())?;
     let mods_parent = mods_root
         .parent()
         .ok_or_else(|| "Could not determine Mods parent folder.".to_string())?;
@@ -6762,6 +7193,119 @@ fn sync_global_persist_for_mod(
     }
 
     Ok(updated_files)
+}
+
+#[tauri::command]
+fn load_mod_toggle_presets(mod_path: String) -> Result<Vec<ModTogglePreset>, String> {
+    let path = resolve_resources_dir()?.join("modpreset.json");
+    let mod_path = normalize_toggle_preset_path(Path::new(&mod_path));
+    Ok(read_json_records::<ModTogglePreset>(&path)?
+        .into_iter()
+        .filter(|preset| preset.mod_path.eq_ignore_ascii_case(&mod_path))
+        .collect())
+}
+
+#[tauri::command]
+fn save_mod_toggle_preset(
+    mod_path: String,
+    game_mod_root: Option<String>,
+    name: String,
+) -> Result<ModTogglePreset, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Preset name cannot be empty.".to_string());
+    }
+    let mod_dir = PathBuf::from(&mod_path);
+    if !mod_dir.is_dir() {
+        return Err(format!("Mod folder not found: {mod_path}"));
+    }
+    let mods_root = resolve_mods_root_for_mod(&mod_dir, game_mod_root.as_deref())?;
+    let master_path = mods_root
+        .parent()
+        .ok_or_else(|| "Could not determine Mods parent folder.".to_string())?
+        .join("d3dx_user.ini");
+    if !master_path.is_file() {
+        return Err(format!(
+            "d3dx_user.ini not found at {}",
+            normalize_path(&master_path)
+        ));
+    }
+    let master_content = fs::read_to_string(&master_path).map_err(|err| err.to_string())?;
+    let values = collect_mod_toggle_values(&mod_dir, &mods_root, &master_content)?;
+    if values.is_empty() {
+        return Err(
+            "No matching persisted toggles were found for this mod in d3dx_user.ini.".to_string(),
+        );
+    }
+
+    let resources_dir = resolve_resources_dir()?;
+    let path = resources_dir.join("modpreset.json");
+    let mut presets = read_json_records::<ModTogglePreset>(&path)?;
+    let normalized_mod_path = normalize_toggle_preset_path(&mod_dir);
+    let preset = if let Some(existing) = presets.iter_mut().find(|preset| {
+        preset.mod_path.eq_ignore_ascii_case(&normalized_mod_path)
+            && preset.name.eq_ignore_ascii_case(name)
+    }) {
+        existing.values = values;
+        existing.clone()
+    } else {
+        let preset = ModTogglePreset {
+            id: next_preset_id(),
+            mod_path: normalized_mod_path,
+            name: name.to_string(),
+            values,
+        };
+        presets.push(preset.clone());
+        preset
+    };
+    write_json_records(&path, &presets)?;
+    Ok(preset)
+}
+
+#[tauri::command]
+fn delete_mod_toggle_preset(id: String) -> Result<(), String> {
+    let path = resolve_resources_dir()?.join("modpreset.json");
+    let mut presets = read_json_records::<ModTogglePreset>(&path)?;
+    let previous_len = presets.len();
+    presets.retain(|preset| preset.id != id);
+    if presets.len() != previous_len {
+        write_json_records(&path, &presets)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn apply_mod_toggle_preset(
+    mod_path: String,
+    game_mod_root: Option<String>,
+    preset_id: String,
+) -> Result<usize, String> {
+    let mod_dir = PathBuf::from(&mod_path);
+    if !mod_dir.is_dir() {
+        return Err(format!("Mod folder not found: {mod_path}"));
+    }
+    let resources_path = resolve_resources_dir()?.join("modpreset.json");
+    let normalized_mod_path = normalize_toggle_preset_path(&mod_dir);
+    let preset = read_json_records::<ModTogglePreset>(&resources_path)?
+        .into_iter()
+        .find(|preset| {
+            preset.id == preset_id && preset.mod_path.eq_ignore_ascii_case(&normalized_mod_path)
+        })
+        .ok_or_else(|| "The selected toggle preset was not found for this mod.".to_string())?;
+    let mods_root = resolve_mods_root_for_mod(&mod_dir, game_mod_root.as_deref())?;
+    let master_path = mods_root
+        .parent()
+        .ok_or_else(|| "Could not determine Mods parent folder.".to_string())?
+        .join("d3dx_user.ini");
+    if !master_path.is_file() {
+        return Err(format!(
+            "d3dx_user.ini not found at {}",
+            normalize_path(&master_path)
+        ));
+    }
+    let changed = apply_master_toggle_values(&master_path, &preset.values)?;
+    let updated_files = sync_global_persist_for_mod(mod_path, Some(normalize_path(&mods_root)))?;
+    Ok(changed + updated_files)
 }
 
 fn sanitize_folder_name(value: &str) -> String {
@@ -7759,12 +8303,22 @@ fn install_archive_mod_blocking(
                     .filter(|e| ["png", "jpg", "jpeg", "webp", "bmp", "gif"].contains(&e.as_str()))
                     .unwrap_or_else(|| "jpg".to_string());
                 let preview_file = dest.join(format!("preview.{ext}"));
-                match fs::copy(&source_preview, &preview_file) {
-                    Ok(_) => Some(normalize_path(&preview_file)),
-                    Err(_) => None,
+                if let Err(err) = fs::copy(&source_preview, &preview_file) {
+                    let _ = fs::remove_dir_all(&dest);
+                    let _ = fs::remove_dir_all(&temp_root);
+                    return Err(format!(
+                        "Could not install preview image '{}': {err}",
+                        source_preview.display()
+                    ));
                 }
+                Some(normalize_path(&preview_file))
             } else {
-                None
+                let _ = fs::remove_dir_all(&dest);
+                let _ = fs::remove_dir_all(&temp_root);
+                return Err(format!(
+                    "Preview image not found: {}",
+                    source_preview.display()
+                ));
             }
         }
     } else {
@@ -7806,13 +8360,80 @@ async fn install_local_archive_mod(
 ) -> Result<DownloadInstallResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let source_archive = archive_path.clone();
+        let source_preview = preview_url
+            .as_deref()
+            .filter(|preview| {
+                !preview.trim().starts_with("http://") && !preview.trim().starts_with("https://")
+            })
+            .map(PathBuf::from);
         let installed =
             install_archive_mod_blocking(archive_path, dest_item_path, mod_name, preview_url)?;
-        let _ = fs::remove_file(source_archive);
+        remove_installed_source_archive(
+            Path::new(&source_archive),
+            installed.preview_path.as_deref().map(Path::new),
+        );
+        if let Some(source_preview) = source_preview {
+            remove_installed_source_file(
+                &source_preview,
+                installed.preview_path.as_deref().map(Path::new),
+            );
+        }
         Ok(installed)
     })
     .await
     .map_err(|err| err.to_string())?
+}
+
+fn remove_installed_source_archive(source: &Path, installed_preview: Option<&Path>) {
+    let Some(file_name) = source.file_name().and_then(|name| name.to_str()) else {
+        remove_installed_source_file(source, installed_preview);
+        return;
+    };
+    let Some((prefix, volume)) = file_name.rsplit_once('.') else {
+        remove_installed_source_file(source, installed_preview);
+        return;
+    };
+    if !volume.eq_ignore_ascii_case("001") {
+        remove_installed_source_file(source, installed_preview);
+        return;
+    }
+
+    let Ok(entries) = fs::read_dir(source.parent().unwrap_or_else(|| Path::new("."))) else {
+        remove_installed_source_file(source, installed_preview);
+        return;
+    };
+    let part_prefix = format!("{prefix}.");
+    for entry in entries.flatten() {
+        let part_path = entry.path();
+        let is_split_part = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix(&part_prefix))
+            .is_some_and(|suffix| {
+                suffix.len() == 3 && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        if is_split_part {
+            remove_installed_source_file(&part_path, installed_preview);
+        }
+    }
+}
+
+fn remove_installed_source_file(source: &Path, installed_preview: Option<&Path>) {
+    if !source.is_file() {
+        return;
+    }
+
+    let is_installed_preview = installed_preview.is_some_and(|installed| {
+        source == installed
+            || source
+                .canonicalize()
+                .ok()
+                .zip(installed.canonicalize().ok())
+                .is_some_and(|(source, installed)| source == installed)
+    });
+    if !is_installed_preview {
+        let _ = fs::remove_file(source);
+    }
 }
 
 #[tauri::command]
@@ -8830,6 +9451,10 @@ pub fn run() {
             load_game_inventory,
             load_item_mods,
             toggle_mod_folder,
+            load_game_mod_presets,
+            save_game_mod_preset,
+            delete_game_mod_preset,
+            apply_game_mod_preset,
             rename_mod_folder,
             webview_eval,
             create_managed_browser_webview,
@@ -8868,6 +9493,10 @@ pub fn run() {
             save_ini_value,
             batch_toggle_mods,
             sync_global_persist_for_mod,
+            load_mod_toggle_presets,
+            save_mod_toggle_preset,
+            delete_mod_toggle_preset,
+            apply_mod_toggle_preset,
             check_for_updates,
             download_and_update_resources,
             consume_pending_app_changelog,
@@ -8894,6 +9523,48 @@ pub fn run() {
 #[cfg(test)]
 mod character_mod_cleanup_tests {
     use super::*;
+
+    #[test]
+    fn installed_archive_cleanup_removes_source_preview_but_keeps_installed_preview() {
+        let root = unique_temp_dir("installed_preview_cleanup_test");
+        fs::create_dir_all(&root).expect("create test directory");
+        let source_preview = root.join("download-preview.jpg");
+        let installed_preview = root.join("installed").join("preview.jpg");
+        fs::create_dir_all(installed_preview.parent().expect("installed parent"))
+            .expect("create installed folder");
+        fs::write(&source_preview, "source").expect("write selected preview");
+        fs::write(&installed_preview, "installed").expect("write installed preview");
+
+        remove_installed_source_file(&source_preview, Some(&installed_preview));
+
+        assert!(!source_preview.exists());
+        assert_eq!(
+            fs::read_to_string(&installed_preview).expect("read installed preview"),
+            "installed"
+        );
+        remove_installed_source_file(&installed_preview, Some(&installed_preview));
+        assert!(installed_preview.is_file());
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn installed_split_archive_cleanup_removes_all_volumes() {
+        let root = unique_temp_dir("installed_split_archive_cleanup_test");
+        fs::create_dir_all(&root).expect("create test directory");
+        let first_part = root.join("mod.7z.001");
+        let second_part = root.join("mod.7z.002");
+        let third_part = root.join("mod.7z.003");
+        for part in [&first_part, &second_part, &third_part] {
+            fs::write(part, "archive").expect("write archive volume");
+        }
+
+        remove_installed_source_archive(&first_part, None);
+
+        assert!(!first_part.exists());
+        assert!(!second_part.exists());
+        assert!(!third_part.exists());
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
 
     fn create_test_mod_root() -> PathBuf {
         let root = unique_temp_dir("character_mod_cleanup_test");
@@ -9183,6 +9854,162 @@ mod character_mod_cleanup_tests {
             fs::read_to_string(installed_icons.join("10000003.png")).expect("read retained icon"),
             "retained icon"
         );
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn game_preset_restores_mod_states_across_characters_and_categories() {
+        let root = unique_temp_dir("game_preset_scope_test");
+        let first_character = root.join("characters").join("character-a");
+        let second_character = root.join("characters").join("character-b");
+        let weapon = root.join("weapons").join("weapon-id");
+        fs::create_dir_all(first_character.join("keep-enabled"))
+            .expect("create enabled character mod");
+        fs::create_dir_all(first_character.join("disable-this"))
+            .expect("create disabled character mod");
+        fs::create_dir_all(second_character.join("DISABLED_keep-disabled"))
+            .expect("create disabled second character mod");
+        fs::create_dir_all(weapon.join("DISABLED_keep-weapon-enabled"))
+            .expect("create disabled weapon mod");
+
+        let changed = apply_game_mod_states(
+            &root,
+            &[
+                GameModPresetEntry {
+                    path: "characters/character-a/keep-enabled".to_string(),
+                    enabled: true,
+                },
+                GameModPresetEntry {
+                    path: "characters/character-a/disable-this".to_string(),
+                    enabled: false,
+                },
+                GameModPresetEntry {
+                    path: "characters/character-b/keep-disabled".to_string(),
+                    enabled: false,
+                },
+                GameModPresetEntry {
+                    path: "weapons/weapon-id/keep-weapon-enabled".to_string(),
+                    enabled: true,
+                },
+            ],
+        )
+        .expect("apply game preset");
+
+        assert_eq!(changed, 2);
+        assert!(first_character.join("keep-enabled").is_dir());
+        assert!(first_character.join("DISABLED_disable-this").is_dir());
+        assert!(second_character.join("DISABLED_keep-disabled").is_dir());
+        assert!(weapon.join("keep-weapon-enabled").is_dir());
+
+        fs::create_dir_all(first_character.join("new-mod-not-in-preset"))
+            .expect("create mod not included in preset");
+        apply_game_mod_states(
+            &root,
+            &[GameModPresetEntry {
+                path: "characters/character-a/keep-enabled".to_string(),
+                enabled: true,
+            }],
+        )
+        .expect("apply partial game preset");
+        assert!(first_character
+            .join("DISABLED_new-mod-not-in-preset")
+            .is_dir());
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn game_preset_loading_ignores_legacy_character_scoped_presets() {
+        let root = unique_temp_dir("game_preset_legacy_schema_test");
+        fs::create_dir_all(&root).expect("create test preset folder");
+        let presets_path = root.join("presets.json");
+        fs::write(
+            &presets_path,
+            r#"[{"id":"legacy","game":"wuwa","item_id":"suoming","name":"Old","enabled_mods":["Summer"]},{"id":"game","game":"wuwa","name":"New","mods":[]}]"#,
+        )
+        .expect("write old and new preset records");
+
+        let presets = read_game_mod_presets(&presets_path).expect("read game presets");
+        assert_eq!(presets.len(), 1);
+        assert_eq!(presets[0].id, "game");
+        assert!(presets[0].mods.is_empty());
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn mod_details_load_toggle_sections_from_multiple_ini_files() {
+        let root = unique_temp_dir("multiple_ini_toggle_test");
+        let mod_dir = root.join("mod");
+        fs::create_dir_all(mod_dir.join("Main")).expect("create nested INI folder");
+        fs::write(
+            mod_dir.join("Main.ini"),
+            "[KeySwap]\nkey = VK_UP\nback = VK_DOWN\n",
+        )
+        .expect("write main toggle INI");
+        fs::write(
+            mod_dir.join("Main").join("UI_Key.ini"),
+            "namespace = ExampleUI\n[KeyToggleUI]\nkey = alt 6\n",
+        )
+        .expect("write secondary toggle INI");
+
+        let details =
+            load_mod_details(normalize_path(&mod_dir)).expect("load details from multiple INIs");
+        assert_eq!(details.toggles.len(), 2);
+        assert!(details
+            .toggles
+            .iter()
+            .any(|toggle| toggle.name == "KeySwap" && toggle.ini_path.ends_with("/Main.ini")));
+        assert!(details.toggles.iter().any(|toggle| {
+            toggle.name == "KeyToggleUI" && toggle.ini_path.ends_with("/Main/UI_Key.ini")
+        }));
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn mod_toggle_presets_capture_master_values_and_restore_them() {
+        let root = unique_temp_dir("mod_toggle_preset_values_test");
+        let mods_root = root.join("Mods");
+        let mod_dir = mods_root.join("characters").join("suoming").join("Suoming");
+        fs::create_dir_all(&mod_dir).expect("create test mod directory");
+        let mod_ini = mod_dir.join("Const.ini");
+        fs::write(
+            &mod_ini,
+            "namespace = Suoming\n[Constants]\nglobal persist $open = 0\nglobal persist $swapvar = 0\n",
+        )
+        .expect("write mod INI");
+        let master_ini = root.join("d3dx_user.ini");
+        fs::write(
+            &master_ini,
+            "global $Suoming.open = 1\nglobal $Suoming.swapvar = 3\n",
+        )
+        .expect("write master INI");
+
+        let master_content = fs::read_to_string(&master_ini).expect("read master INI");
+        let values = collect_mod_toggle_values(&mod_dir, &mods_root, &master_content)
+            .expect("capture mod toggle values");
+        assert_eq!(values.len(), 2);
+        assert_eq!(values.get("suoming.open").map(String::as_str), Some("1"));
+        assert_eq!(values.get("suoming.swapvar").map(String::as_str), Some("3"));
+
+        fs::write(
+            &master_ini,
+            "global $Suoming.open = 0\nglobal $Suoming.swapvar = 0\n",
+        )
+        .expect("change master values");
+        assert_eq!(
+            apply_master_toggle_values(&master_ini, &values).expect("restore master values"),
+            2
+        );
+        assert_eq!(
+            sync_global_persist_for_mod(
+                normalize_path(&mod_dir),
+                Some(normalize_path(&mods_root)),
+            )
+            .expect("sync restored values to mod INI"),
+            1
+        );
+        let updated_mod = fs::read_to_string(&mod_ini).expect("read synced mod INI");
+        assert!(updated_mod.contains("global persist $open = 1"));
+        assert!(updated_mod.contains("global persist $swapvar = 3"));
         fs::remove_dir_all(root).expect("remove test directory");
     }
 }

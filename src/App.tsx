@@ -43,10 +43,12 @@ import type {
   FixesPanelData,
   GameInventorySummary,
   GameKey,
+  GameModPreset,
   GameScanSummary,
   ItemCatalogEntry,
   ItemModsSummary,
   ModDetailSummary,
+  ModTogglePreset,
   Settings,
 } from "./types";
 
@@ -504,10 +506,21 @@ function App() {
   const [itemSearch, setItemSearch] = useState("");
   const [modSearch, setModSearch] = useState("");
   const [iniSection, setIniSection] = useState<string | null>(null);
+  const [iniEditPath, setIniEditPath] = useState<string | null>(null);
   const [iniEditKey, setIniEditKey] = useState("");
   const [iniEditBack, setIniEditBack] = useState("");
   const [iniSaving, setIniSaving] = useState(false);
   const [iniSaveMsg, setIniSaveMsg] = useState<string | null>(null);
+  const [gamePresets, setGamePresets] = useState<GameModPreset[]>([]);
+  const [selectedGamePresetId, setSelectedGamePresetId] = useState("");
+  const [gamePresetName, setGamePresetName] = useState("");
+  const [gamePresetBusy, setGamePresetBusy] = useState(false);
+  const [gamePresetFeedback, setGamePresetFeedback] = useState<string | null>(null);
+  const [modTogglePresets, setModTogglePresets] = useState<ModTogglePreset[]>([]);
+  const [selectedModTogglePresetId, setSelectedModTogglePresetId] = useState("");
+  const [modTogglePresetName, setModTogglePresetName] = useState("");
+  const [modTogglePresetBusy, setModTogglePresetBusy] = useState(false);
+  const [modTogglePresetFeedback, setModTogglePresetFeedback] = useState<string | null>(null);
   const [batchToggling, setBatchToggling] = useState(false);
   const [themeSaving, setThemeSaving] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<{
@@ -546,6 +559,7 @@ function App() {
       })
       .catch(() => {});
   }, []);
+
   const [devBackgroundPath, setDevBackgroundPath] = useState<string | null>(null);
   const [devBackgroundDataUrl, setDevBackgroundDataUrl] = useState<string | null>(null);
   const [devIconStatus, setDevIconStatus] = useState<string | null>(null);
@@ -567,19 +581,24 @@ function App() {
   const enableLoginHelperHints = Boolean(draftSettings?.enable_login_helper_hints ?? persistedSettings?.enable_login_helper_hints ?? true);
   const enableWebAdblocker = Boolean(draftSettings?.enable_web_adblocker ?? persistedSettings?.enable_web_adblocker ?? true);
   const showNextcloudTabs = Boolean(draftSettings?.show_nextcloud_tabs ?? persistedSettings?.show_nextcloud_tabs ?? true);
-  const showDiscordTab = Boolean(draftSettings?.show_discord_tab ?? persistedSettings?.show_discord_tab ?? true);
   const showModdingSidesTab = Boolean(draftSettings?.show_modding_sides_tab ?? persistedSettings?.show_modding_sides_tab ?? true);
   const gameBananaSavedUsername = (draftSettings?.gamebanana_saved_username ?? persistedSettings?.gamebanana_saved_username ?? "").trim();
   const gameBananaSavedPassword = draftSettings?.gamebanana_saved_password ?? persistedSettings?.gamebanana_saved_password ?? "";
   const arcaSavedUsername = (draftSettings?.arca_saved_username ?? persistedSettings?.arca_saved_username ?? "").trim();
   const arcaSavedPassword = draftSettings?.arca_saved_password ?? persistedSettings?.arca_saved_password ?? "";
   const devModeEnabled = Boolean(draftSettings?.dev_mode ?? persistedSettings?.dev_mode ?? false);
+  const showDiscordTab = devModeEnabled && Boolean(draftSettings?.show_discord_tab ?? persistedSettings?.show_discord_tab ?? true);
   const removeDownloadedStockFixesAfterUpdate = Boolean(
     draftSettings?.remove_downloaded_stock_fixes_after_update
       ?? persistedSettings?.remove_downloaded_stock_fixes_after_update
       ?? false,
   );
   const showInstallRepairSetup = Boolean(draftSettings?.dev_show_install_repair ?? false);
+  const showPresets = devModeEnabled && Boolean(draftSettings?.dev_show_presets ?? persistedSettings?.dev_show_presets ?? false);
+  const showModelViewerTab = devModeEnabled && Boolean(
+    draftSettings?.dev_show_model_viewer ?? persistedSettings?.dev_show_model_viewer ?? false,
+  );
+  const gameSelectorPosition = draftSettings?.game_selector_position ?? persistedSettings?.game_selector_position ?? "right";
   const canMigrateLegacyInstall = Boolean(state?.can_migrate_install);
   const devUseImageBackground = Boolean(
     draftSettings?.dev_use_image_background ?? persistedSettings?.dev_use_image_background ?? false,
@@ -625,6 +644,9 @@ function App() {
         resourcesVersion: "Ressourcen-Version",
         theme: "Theme",
         lastSelectedGame: "Zuletzt gewähltes Spiel",
+        gameSelectorPosition: "Position der Spielauswahl",
+        gameSelectorLeft: "Links neben Manager",
+        gameSelectorRight: "Ganz rechts im Header",
         language: "Sprache",
         updateInteraction: "Updates und Interaktion",
         devMode: "Dev-Modus (zeigt unten Entwickleroptionen)",
@@ -643,6 +665,8 @@ function App() {
         useImageBg: "Bildhintergrund verwenden (Bild vs. normal umschalten)",
         useAllBg: "app/all-Hintergründe für alle Spiele nutzen (aus = pro Spiel ein Ordner)",
         showInstallRepair: "Setup installieren/reparieren anzeigen",
+        showPresets: "Mod-Presets aktivieren",
+        showModelViewer: "Modell-Viewer-Tab anzeigen",
       }
     : {
         modBrowser: "Mod-Browser",
@@ -679,6 +703,9 @@ function App() {
         resourcesVersion: "Resources Version",
         theme: "Theme",
         lastSelectedGame: "Last Selected Game",
+        gameSelectorPosition: "Game Selector Position",
+        gameSelectorLeft: "Left of Manager",
+        gameSelectorRight: "Far right in header",
         language: "Language",
         updateInteraction: "Update & Interaction",
         devMode: "Dev Mode (shows dev customization options below)",
@@ -697,6 +724,8 @@ function App() {
         useImageBg: "Use image background (toggle image vs normal)",
         useAllBg: "Use app/all backgrounds for all games (off = per-game folders)",
         showInstallRepair: "Show Install/Repair Setup",
+        showPresets: "Enable mod presets",
+        showModelViewer: "Show Model Viewer tab",
       };
   const highlightedGame = activeGame ?? persistedSettings?.last_selected_game ?? "gi";
   const highlightedGameConfig = GAMES[highlightedGame];
@@ -837,6 +866,11 @@ function App() {
       return;
     }
 
+    if (activeTab === "model-viewer" && !showModelViewerTab) {
+      setActiveTab("manager");
+      return;
+    }
+
     if (activeTab === "modding-sites" && !showModdingSidesTab) {
       setActiveTab("manager");
       return;
@@ -846,7 +880,7 @@ function App() {
       setActiveTab("manager");
       return;
     }
-  }, [activeTab, showDiscordTab, showModdingSidesTab, showNextcloudTabs]);
+  }, [activeTab, showDiscordTab, showModelViewerTab, showModdingSidesTab, showNextcloudTabs]);
 
   useEffect(() => {
     if (!showNextcloudTabs && activeModdingSiteTab === "nextcloud") {
@@ -1316,17 +1350,27 @@ function App() {
   }
 
   async function loadModDetails(path: string) {
+    if (modDetails?.mod_path !== path) {
+      setIniSection(null);
+      setIniEditPath(null);
+    }
     setModDetailsLoading(true);
+    setModTogglePresetFeedback(null);
     setModPreviewImages([]);
     setPreviewIndex(0);
     setPreviewLoadError(false);
 
     try {
-      const [nextDetails, images] = await Promise.all([
+      const [nextDetails, images, presets] = await Promise.all([
         invoke<ModDetailSummary>("load_mod_details", { path }),
         invoke<string[]>("find_mod_preview_images", { path }),
+        invoke<ModTogglePreset[]>("load_mod_toggle_presets", { modPath: path }),
       ]);
       setModDetails(nextDetails);
+      setModTogglePresets(presets);
+      setSelectedModTogglePresetId((current) =>
+        presets.some((preset) => preset.id === current) ? current : presets[0]?.id ?? "",
+      );
       setModPreviewImages(images);
       setPreviewIndex(0);
 
@@ -1520,6 +1564,27 @@ function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    setGamePresetFeedback(null);
+    void invoke<GameModPreset[]>("load_game_mod_presets", { game: highlightedGame })
+      .then((presets) => {
+        if (cancelled) return;
+        setGamePresets(presets);
+        setSelectedGamePresetId((current) =>
+          presets.some((preset) => preset.id === current) ? current : presets[0]?.id ?? "",
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setGamePresetFeedback(`Could not load game presets: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [highlightedGame]);
+
+  useEffect(() => {
     if (!persistedSettings) {
       return;
     }
@@ -1668,21 +1733,149 @@ function App() {
     };
   }, [processDroppedPaths]);
 
+  async function handleSaveGamePreset() {
+    const modRoot = persistedSettings?.mod_paths[highlightedGame]?.trim();
+    if (!modRoot || !gamePresetName.trim()) return;
+    setGamePresetBusy(true);
+    setGamePresetFeedback(null);
+    try {
+      const preset = await invoke<GameModPreset>("save_game_mod_preset", {
+        game: highlightedGame,
+        modRoot,
+        name: gamePresetName.trim(),
+      });
+      setGamePresets((current) => [
+        ...current.filter((entry) => entry.id !== preset.id),
+        preset,
+      ]);
+      setSelectedGamePresetId(preset.id);
+      setGamePresetFeedback(`Saved "${preset.name}" (${preset.mods.length} mods).`);
+    } catch (err) {
+      setGamePresetFeedback(`Could not save preset: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setGamePresetBusy(false);
+    }
+  }
+
+  async function handleApplyGamePreset() {
+    const modRoot = persistedSettings?.mod_paths[highlightedGame]?.trim();
+    if (!modRoot || !selectedGamePresetId) return;
+    const preset = gamePresets.find((entry) => entry.id === selectedGamePresetId);
+    if (!preset) return;
+    if (!window.confirm(`Load "${preset.name}" for all ${GAMES[highlightedGame].name} mods? Mods not in the preset will be disabled.`)) {
+      return;
+    }
+    setGamePresetBusy(true);
+    setGamePresetFeedback(null);
+    try {
+      const changed = await invoke<number>("apply_game_mod_preset", {
+        game: highlightedGame,
+        modRoot,
+        presetId: preset.id,
+      });
+      await refresh();
+      setGamePresetFeedback(`Loaded "${preset.name}" (${changed} mods changed).`);
+    } catch (err) {
+      setGamePresetFeedback(`Could not load preset: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setGamePresetBusy(false);
+    }
+  }
+
+  async function handleDeleteGamePreset() {
+    const preset = gamePresets.find((entry) => entry.id === selectedGamePresetId);
+    if (!preset) return;
+    setGamePresetBusy(true);
+    setGamePresetFeedback(null);
+    try {
+      await invoke("delete_game_mod_preset", { id: preset.id });
+      const remaining = gamePresets.filter((entry) => entry.id !== preset.id);
+      setGamePresets(remaining);
+      setSelectedGamePresetId(remaining[0]?.id ?? "");
+      setGamePresetFeedback(`Deleted "${preset.name}".`);
+    } catch (err) {
+      setGamePresetFeedback(`Could not delete preset: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setGamePresetBusy(false);
+    }
+  }
+
+  async function handleSaveModTogglePreset() {
+    if (!modDetails?.mod_path || !modTogglePresetName.trim()) return;
+    setModTogglePresetBusy(true);
+    setModTogglePresetFeedback(null);
+    try {
+      const preset = await invoke<ModTogglePreset>("save_mod_toggle_preset", {
+        modPath: modDetails.mod_path,
+        gameModRoot: persistedSettings?.mod_paths[highlightedGame] ?? null,
+        name: modTogglePresetName.trim(),
+      });
+      setModTogglePresets((current) => [
+        ...current.filter((entry) => entry.id !== preset.id),
+        preset,
+      ]);
+      setSelectedModTogglePresetId(preset.id);
+      setModTogglePresetFeedback(`Saved "${preset.name}".`);
+    } catch (err) {
+      setModTogglePresetFeedback(`Could not save toggle preset: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setModTogglePresetBusy(false);
+    }
+  }
+
+  async function handleApplyModTogglePreset() {
+    if (!modDetails?.mod_path || !selectedModTogglePresetId) return;
+    setModTogglePresetBusy(true);
+    setModTogglePresetFeedback(null);
+    try {
+      await invoke<number>("apply_mod_toggle_preset", {
+        modPath: modDetails.mod_path,
+        gameModRoot: persistedSettings?.mod_paths[highlightedGame] ?? null,
+        presetId: selectedModTogglePresetId,
+      });
+      await loadModDetails(modDetails.mod_path);
+      setModTogglePresetFeedback("Loaded preset values from d3dx_user.ini.");
+    } catch (err) {
+      setModTogglePresetFeedback(`Could not load toggle preset: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setModTogglePresetBusy(false);
+    }
+  }
+
+  async function handleDeleteModTogglePreset() {
+    const preset = modTogglePresets.find((entry) => entry.id === selectedModTogglePresetId);
+    if (!preset) return;
+    setModTogglePresetBusy(true);
+    setModTogglePresetFeedback(null);
+    try {
+      await invoke("delete_mod_toggle_preset", { id: preset.id });
+      const remaining = modTogglePresets.filter((entry) => entry.id !== preset.id);
+      setModTogglePresets(remaining);
+      setSelectedModTogglePresetId(remaining[0]?.id ?? "");
+      setModTogglePresetFeedback(`Deleted "${preset.name}".`);
+    } catch (err) {
+      setModTogglePresetFeedback(`Could not delete toggle preset: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setModTogglePresetBusy(false);
+    }
+  }
+
   async function handleSaveIni() {
-    if (!modDetails?.ini_path || !iniSection) return;
+    if (!iniEditPath || !iniSection) return;
+    const modPath = modDetails?.mod_path;
     setIniSaving(true);
     setIniSaveMsg(null);
     try {
       await invoke("save_ini_value", {
-        iniPath: modDetails.ini_path,
+        iniPath: iniEditPath,
         section: iniSection,
         newKey: iniEditKey,
         newBack: iniEditBack.trim() || null,
       });
       setIniSaveMsg("Saved.");
       // Reload to reflect the written values
-      if (modDetails.mod_path) {
-        await loadModDetails(modDetails.mod_path);
+      if (modPath) {
+        await loadModDetails(modPath);
       }
     } catch (err) {
       setIniSaveMsg(err instanceof Error ? err.message : String(err));
@@ -1707,6 +1900,14 @@ function App() {
 
   async function handleGameSelect(gameId: GameKey) {
     setActiveGame(gameId);
+    if (gameId !== highlightedGame) {
+      setActiveCategory("characters");
+      setManagerCharacterView("grid");
+      setActiveItemId(null);
+      setItemMods(null);
+      setModDetails(null);
+      setModPreviewImages([]);
+    }
     setActiveItemId(null);
     setItemMods(null);
     setModDetails(null);
@@ -2077,6 +2278,22 @@ function App() {
     }
     if (!destination) return;
 
+    let previewImage: string | null = null;
+    const archiveFolder = archive.slice(0, Math.max(archive.lastIndexOf("\\"), archive.lastIndexOf("/")));
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        title: language === "de" ? "Optionales Vorschaubild auswählen" : "Optional: Select preview image",
+        defaultPath: archiveFolder || undefined,
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"] }],
+      });
+      previewImage = typeof selected === "string" ? selected : selected?.[0] ?? null;
+    } catch (err) {
+      setDownloadInstallError(err instanceof Error ? err.message : String(err));
+      return;
+    }
+
     const fileName = archive.split(/[\\/]/).pop() || "download.zip";
     const modName = fileName.replace(/\.(?:zip|7z|rar)?\.001$/i, "").replace(/\.(zip|7z|rar)$/i, "") || "Downloaded Mod";
     const requestId = `local-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -2100,7 +2317,7 @@ function App() {
         archivePath: archive,
         destItemPath: destination,
         modName,
-        previewUrl: null,
+        previewUrl: previewImage,
       });
       handleDownloadEvent({
         kind: "success",
@@ -2724,6 +2941,43 @@ function App() {
               <Layers3 className="h-4 w-4" />
               Manager
             </button>
+            <label
+              className={clsx(
+                "inline-flex items-center gap-2 rounded-full border border-white/10 px-2.5 py-1.5 text-[10px] uppercase tracking-[0.12em] text-slate-300",
+                gameSelectorPosition === "left" ? "order-0" : "order-last",
+              )}
+              style={isGameTheme ? { borderColor: gameAccentFaint, color: "#dbeafe" } : undefined}
+            >
+              Game
+              <select
+                value={highlightedGame}
+                onChange={(event) => {
+                  void handleGameSelect(event.currentTarget.value as GameKey);
+                }}
+                aria-label="Select active game"
+                className={clsx(
+                  "rounded-full border px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.08em]",
+                  themeMode === "light"
+                    ? "border-slate-300 bg-white text-slate-900"
+                    : "border-white/15 bg-slate-950/65 text-slate-100",
+                )}
+                style={
+                  isGameTheme
+                    ? {
+                        borderColor: gameAccentMedium,
+                        backgroundColor: gameAccentSoft,
+                        color: "#eaf6ff",
+                      }
+                    : undefined
+                }
+              >
+                {GAME_ORDER.map((gameId) => (
+                  <option key={gameId} value={gameId} style={{ backgroundColor: "#f8fafc", color: "#0f172a" }}>
+                    {GAMES[gameId].shortLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button
               type="button"
               onClick={() => {
@@ -2810,18 +3064,20 @@ function App() {
                 {L.cloudSide}
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={() => setActiveTab("model-viewer")}
-              className={clsx(
-                "order-7 inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition",
-                activeTab === "model-viewer" ? navActiveClassName : navIdleClassName,
-              )}
-              style={activeTab === "model-viewer" ? navActiveStyle : navIdleStyle}
-            >
-              <Layers3 className="h-4 w-4" />
-              {L.modelViewer}
-            </button>
+            {showModelViewerTab ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab("model-viewer")}
+                className={clsx(
+                  "order-7 inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition",
+                  activeTab === "model-viewer" ? navActiveClassName : navIdleClassName,
+                )}
+                style={activeTab === "model-viewer" ? navActiveStyle : navIdleStyle}
+              >
+                <Layers3 className="h-4 w-4" />
+                {L.modelViewer}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => {
@@ -2913,40 +3169,6 @@ function App() {
                   ? `${updateInfo.app_update_available ? "App" : "Resources"} update available`
                   : "Check updates"}
             </button>
-            <label
-              className="order-last inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-xs uppercase tracking-[0.14em] text-slate-300"
-              style={isGameTheme ? { borderColor: gameAccentFaint, color: "#dbeafe" } : undefined}
-            >
-              Active game
-              <select
-                value={highlightedGame}
-                onChange={(event) => {
-                  const nextGame = event.currentTarget.value as GameKey;
-                  void handleGameSelect(nextGame);
-                }}
-                className={clsx(
-                  "rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.08em]",
-                  themeMode === "light"
-                    ? "border-slate-300 bg-white text-slate-900"
-                    : "border-white/15 bg-slate-950/65 text-slate-100",
-                )}
-                style={
-                  isGameTheme
-                    ? {
-                        borderColor: gameAccentMedium,
-                        backgroundColor: gameAccentSoft,
-                        color: "#eaf6ff",
-                      }
-                    : undefined
-                }
-              >
-                {GAME_ORDER.map((gameId) => (
-                  <option key={gameId} value={gameId} style={{ backgroundColor: "#f8fafc", color: "#0f172a" }}>
-                    {GAMES[gameId].shortLabel}
-                  </option>
-                ))}
-              </select>
-            </label>
         </section>
 
         {activeTab === "settings" ? (
@@ -3300,14 +3522,18 @@ function App() {
             gameModRoot={currentModRoot}
             onDownloadEvent={handleDownloadEvent}
           />
-        ) : activeTab === "model-viewer" ? (
+        ) : activeTab === "model-viewer" && showModelViewerTab ? (
           <ModelViewerTab gameModPath={currentModRoot} language={language} />
         ) : (
           <>
 
         {activeTab === "manager" ? (
         <>
-        <section className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">{GAME_ORDER.map(renderGameCard)}</section>
+        {activeCategory !== "characters" || managerCharacterView !== "workspace" ? (
+          <section className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+            {GAME_ORDER.map(renderGameCard)}
+          </section>
+        ) : null}
 
         <section
           className={clsx(
@@ -3353,6 +3579,66 @@ function App() {
                 );
               })}
             </div>
+            {showPresets ? (
+            <section className="mt-5 rounded-2xl border border-violet-300/20 bg-violet-400/8 p-3">
+              <h3 className="text-sm font-semibold text-violet-100">{highlightedGameConfig.shortLabel} presets</h3>
+              <p className="mt-1 text-[11px] leading-4 text-slate-400">
+                Saves enabled states for every mod in this game.
+              </p>
+              <input
+                value={gamePresetName}
+                onChange={(event) => setGamePresetName(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void handleSaveGamePreset();
+                }}
+                placeholder="Preset name"
+                aria-label="Game preset name"
+                className="mt-3 w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveGamePreset()}
+                disabled={gamePresetBusy || !gamePresetName.trim() || !currentModRoot}
+                className="mt-2 w-full rounded-xl border border-violet-300/25 bg-violet-400/15 px-3 py-2 text-xs font-medium text-violet-100 transition hover:bg-violet-400/25 disabled:opacity-50"
+              >
+                {gamePresetBusy ? "Working…" : "Save current"}
+              </button>
+              <select
+                value={selectedGamePresetId}
+                onChange={(event) => setSelectedGamePresetId(event.currentTarget.value)}
+                aria-label="Choose a game mod preset"
+                className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/60 px-2 py-2 text-xs text-white"
+              >
+                <option value="">Select a preset…</option>
+                {gamePresets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name} ({preset.mods.length})
+                  </option>
+                ))}
+              </select>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleApplyGamePreset()}
+                  disabled={gamePresetBusy || !selectedGamePresetId || !currentModRoot}
+                  className="rounded-xl border border-emerald-300/25 bg-emerald-400/15 px-2 py-2 text-xs text-emerald-100 transition hover:bg-emerald-400/25 disabled:opacity-50"
+                >
+                  Load
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteGamePreset()}
+                  disabled={gamePresetBusy || !selectedGamePresetId}
+                  className="rounded-xl border border-rose-300/20 px-2 py-2 text-xs text-rose-100 transition hover:bg-rose-400/10 disabled:opacity-50"
+                >
+                  Delete
+                </button>
+              </div>
+              {gamePresetFeedback ? (
+                <p className="mt-2 break-words text-[11px] text-slate-300">{gamePresetFeedback}</p>
+              ) : null}
+            </section>
+            ) : null}
           </aside>
 
           {activeCategory === "characters" && managerCharacterView === "workspace" ? null : (
@@ -3579,19 +3865,29 @@ function App() {
           )}
 
           {activeCategory === "characters" && managerCharacterView === "grid" ? null : !itemMods && activeCategory === "characters" ? (
-            <section className={clsx("rounded-[28px] p-6", panelClassName)}>
+            <section className={clsx(
+              "rounded-[28px] p-6",
+              activeCategory === "characters" && managerCharacterView === "workspace" ? "p-4" : "",
+              panelClassName,
+            )}>
               <div className="flex h-full min-h-[320px] items-center justify-center rounded-2xl border border-dashed border-white/20 bg-white/4 px-6 text-center text-slate-300">
                 Select a character from the grid to open its mod list and preview workspace.
               </div>
             </section>
           ) : (
-          <section className={clsx("rounded-[28px] p-6", panelClassName)}>
+          <section className={clsx(
+            "rounded-[28px] p-6",
+            activeCategory === "characters" ? "p-4" : "",
+            panelClassName,
+          )}>
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-slate-400">
-                  <FolderTree className="h-4 w-4" />
-                  Item Mods
-                </div>
+                {activeCategory !== "characters" ? (
+                  <div className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-slate-400">
+                    <FolderTree className="h-4 w-4" />
+                    Item Mods
+                  </div>
+                ) : null}
                 {activeCategory === "characters" ? (
                   <button
                     type="button"
@@ -3602,14 +3898,17 @@ function App() {
                       setModPreviewImages([]);
                       setActiveItemId(null);
                     }}
-                    className="mt-2 inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-1 text-xs text-slate-200 transition hover:bg-white/8"
+                    className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-1 text-xs text-slate-200 transition hover:bg-white/8"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     Back to character grid
                   </button>
                 ) : null}
-                <h2 className="mt-3 text-2xl font-semibold text-white">{itemMods?.item_name ?? "Select an item"}</h2>
-                <div className="mt-2 flex items-center gap-3">
+                <h2 className={clsx(
+                  "font-semibold text-white",
+                  activeCategory === "characters" ? "mt-1 text-xl" : "mt-3 text-2xl",
+                )}>{itemMods?.item_name ?? "Select an item"}</h2>
+                <div className="mt-1 flex items-center gap-3">
                   <p className="break-all font-mono text-xs text-slate-400">{itemMods?.path ?? currentModRoot}</p>
                   {itemMods?.path ? (
                     <button
@@ -3628,9 +3927,9 @@ function App() {
                     setModSearch(event.currentTarget.value);
                   }}
                   placeholder="Search mods..."
-                  className={clsx("mt-3 max-w-[420px]", managerControlInputClassName)}
+                  className={clsx("mt-2 max-w-[420px]", managerControlInputClassName)}
                 />
-                <div className="mt-3 flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
                   <label className="text-xs uppercase tracking-[0.16em] text-slate-400">{L.sort}</label>
                   <select
                     value={modSortOrder}
@@ -3646,17 +3945,17 @@ function App() {
                 </div>
               </div>
               <div className="grid min-w-[220px] grid-cols-3 gap-3">
-                <div className="rounded-2xl border border-white/8 bg-white/4 p-3 text-center">
+                <div className="rounded-2xl border border-white/8 bg-white/4 p-2 text-center">
                   <p className="text-[10px] uppercase tracking-[0.2em] text-slate-400">Total</p>
-                  <p className="mt-2 text-2xl font-semibold text-white">{itemMods?.total_mods ?? 0}</p>
+                  <p className="mt-1 text-xl font-semibold text-white">{itemMods?.total_mods ?? 0}</p>
                 </div>
-                <div className="rounded-2xl border border-white/8 bg-white/4 p-3 text-center">
+                <div className="rounded-2xl border border-white/8 bg-white/4 p-2 text-center">
                   <p className="text-[10px] uppercase tracking-[0.2em] text-slate-400">Enabled</p>
-                  <p className="mt-2 text-2xl font-semibold text-white">{itemMods?.enabled_mods ?? 0}</p>
+                  <p className="mt-1 text-xl font-semibold text-white">{itemMods?.enabled_mods ?? 0}</p>
                 </div>
-                <div className="rounded-2xl border border-white/8 bg-white/4 p-3 text-center">
+                <div className="rounded-2xl border border-white/8 bg-white/4 p-2 text-center">
                   <p className="text-[10px] uppercase tracking-[0.2em] text-slate-400">Disabled</p>
-                  <p className="mt-2 text-2xl font-semibold text-white">{itemMods?.disabled_mods ?? 0}</p>
+                  <p className="mt-1 text-xl font-semibold text-white">{itemMods?.disabled_mods ?? 0}</p>
                 </div>
               </div>
             </div>
@@ -3668,7 +3967,7 @@ function App() {
             ) : null}
 
             {itemMods && itemMods.total_mods > 0 ? (
-              <div className="mt-4 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => { void handleBatchToggle(true); }}
@@ -3689,7 +3988,7 @@ function App() {
             ) : null}
 
             {itemMods ? (
-              <div className="mt-4 space-y-2">
+              <div className="mt-2 space-y-2">
                 {dragDropMsg && (
                   <div className="flex items-center justify-between rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-300">
                     <span>{dragDropMsg}</span>
@@ -3716,7 +4015,10 @@ function App() {
               </div>
             ) : null}
 
-            <div className="mt-6 grid gap-4 xl:h-[72vh] xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] xl:items-start">
+            <div className={clsx(
+              "mt-3 grid gap-3 xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] xl:items-start",
+              activeCategory === "characters" ? "xl:h-[calc(100vh-23rem)]" : "xl:h-[72vh]",
+            )}>
               <div className="space-y-3 pr-1 xl:h-full xl:min-h-0 xl:overflow-y-auto">
               {itemLoading ? (
                 <div className="rounded-2xl border border-white/8 bg-white/4 p-5 text-sm text-slate-300">
@@ -3727,7 +4029,7 @@ function App() {
                   <article
                     key={mod.path}
                     className={clsx(
-                      "cursor-pointer rounded-[20px] border bg-white/4 p-4 transition",
+                      "cursor-pointer rounded-[20px] border bg-white/4 p-3 transition",
                       modDetails?.mod_path === mod.path
                         ? "border-cyan-300/35 bg-cyan-300/10"
                         : "border-white/8 hover:border-white/25 hover:bg-white/8",
@@ -3908,7 +4210,7 @@ function App() {
 
               {modPreviewImages.length > 0 ? (
                 <div className="mt-4 rounded-2xl border border-amber-300/35 bg-white/95 p-2">
-                  <div className="relative flex h-[340px] items-center justify-center overflow-hidden rounded-xl bg-[#e5e3e1]">
+                  <div className="relative flex h-[220px] items-center justify-center overflow-hidden rounded-xl bg-[#e5e3e1]">
                     {!previewLoadError ? (
                       <img
                         src={previewDataUrl ?? toAssetSrc(currentPreviewPath ?? "")}
@@ -3960,7 +4262,7 @@ function App() {
                 </div>
               ) : (
                 <div className="mt-4 rounded-2xl border border-white/15 bg-slate-900/35 p-4">
-                  <div className="flex h-[220px] items-center justify-center rounded-xl border border-dashed border-white/20 text-sm text-slate-400">
+                  <div className="flex h-[150px] items-center justify-center rounded-xl border border-dashed border-white/20 text-sm text-slate-400">
                     No preview image found for this mod.
                   </div>
                 </div>
@@ -3968,37 +4270,105 @@ function App() {
               <div className="mt-4 space-y-2 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1">
                 {modDetailsLoading ? (
                   <p className="text-sm text-slate-300">Loading INI data...</p>
-                ) : modDetails?.toggles.length ? (
+                ) : modDetails?.mod_path ? (
                   <>
-                    {modDetails.toggles.map((toggle) => (
+                    {showPresets ? (
+                    <section className="mb-3 rounded-2xl border border-cyan-300/15 bg-cyan-400/5 p-3">
+                      <p className="text-xs font-semibold text-cyan-100">Mod toggle presets</p>
+                      <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                        Save and restore this mod’s persisted values from d3dx_user.ini.
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <input
+                          value={modTogglePresetName}
+                          onChange={(event) => setModTogglePresetName(event.currentTarget.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") void handleSaveModTogglePreset();
+                          }}
+                          placeholder="Preset name"
+                          aria-label="Mod toggle preset name"
+                          className="min-w-[140px] flex-1 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveModTogglePreset()}
+                          disabled={modTogglePresetBusy || !modTogglePresetName.trim()}
+                          className="rounded-full border border-cyan-300/25 bg-cyan-400/15 px-3 py-2 text-xs text-cyan-100 transition hover:bg-cyan-400/25 disabled:opacity-50"
+                        >
+                          {modTogglePresetBusy ? "Working…" : "Save values"}
+                        </button>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <select
+                          value={selectedModTogglePresetId}
+                          onChange={(event) => setSelectedModTogglePresetId(event.currentTarget.value)}
+                          aria-label="Choose a mod toggle preset"
+                          className="min-w-[140px] flex-1 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white"
+                        >
+                          <option value="">Select a preset…</option>
+                          {modTogglePresets.map((preset) => (
+                            <option key={preset.id} value={preset.id}>{preset.name}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void handleApplyModTogglePreset()}
+                          disabled={modTogglePresetBusy || !selectedModTogglePresetId}
+                          className="rounded-full border border-emerald-300/25 bg-emerald-400/15 px-3 py-2 text-xs text-emerald-100 transition hover:bg-emerald-400/25 disabled:opacity-50"
+                        >
+                          Load
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteModTogglePreset()}
+                          disabled={modTogglePresetBusy || !selectedModTogglePresetId}
+                          className="rounded-full border border-rose-300/20 px-3 py-2 text-xs text-rose-100 transition hover:bg-rose-400/10 disabled:opacity-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                      {modTogglePresetFeedback ? (
+                        <p className="mt-2 text-[11px] text-slate-300">{modTogglePresetFeedback}</p>
+                      ) : null}
+                    </section>
+                    ) : null}
+
+                    {modDetails.toggles.length ? modDetails.toggles.map((toggle) => {
+                      const toggleIdentity = `${toggle.ini_path}|${toggle.name}`;
+                      const toggleFileLabel = toggle.ini_path.split(/[\\/]/).slice(-2).join("\\");
+                      return (
                       <button
-                        key={toggle.name}
+                        key={toggleIdentity}
                         type="button"
                         onClick={() => {
                           setIniSection(toggle.name);
+                          setIniEditPath(toggle.ini_path);
                           setIniEditKey(toggle.key);
                           setIniEditBack(toggle.back ?? "");
                           setIniSaveMsg(null);
                         }}
                         className={clsx(
                           "w-full rounded-2xl border p-4 text-left transition hover:border-white/25",
-                          iniSection === toggle.name
+                          iniSection === toggle.name && iniEditPath === toggle.ini_path
                             ? "border-white/25 bg-white/10"
                             : "border-white/8 bg-slate-950/35",
                         )}
                       >
                         <p className="text-sm font-medium text-white">{toggle.name}</p>
                         <p className="mt-1 text-xs text-slate-400">
-                          key: {toggle.key}
+                          {toggleFileLabel} · key: {toggle.key}
                           {toggle.back ? ` / back: ${toggle.back}` : ""}
                         </p>
                       </button>
-                    ))}
+                      );
+                    }) : (
+                      <p className="text-sm text-slate-400">No toggle key sections found in this mod’s INI files.</p>
+                    )}
 
-                    {iniSection ? (
+                    {iniSection && iniEditPath ? (
                       <div className="mt-3 rounded-2xl border border-white/8 bg-slate-950/35 p-4 space-y-3">
                         <p className="text-xs uppercase tracking-[0.2em] text-slate-400">
-                          Editing [{iniSection}]
+                          Editing [{iniSection}] · {iniEditPath.split(/[\\/]/).slice(-2).join("\\")}
                         </p>
                         <label className="block">
                           <span className="text-[10px] uppercase tracking-[0.2em] text-slate-400">Forward key</span>
@@ -4177,6 +4547,21 @@ function App() {
               </label>
 
               <label className="rounded-2xl border border-white/8 bg-white/4 p-4">
+                <span className="text-xs uppercase tracking-[0.2em] text-slate-400">{L.gameSelectorPosition}</span>
+                <select
+                  value={gameSelectorPosition}
+                  onChange={(event) => {
+                    const position = event.currentTarget.value as "left" | "right";
+                    updateDraftSettings((current) => ({ ...current, game_selector_position: position }));
+                  }}
+                  className="mt-3 w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-sm text-white"
+                >
+                  <option value="left">{L.gameSelectorLeft}</option>
+                  <option value="right">{L.gameSelectorRight}</option>
+                </select>
+              </label>
+
+              <label className="rounded-2xl border border-white/8 bg-white/4 p-4">
                 <span className="text-xs uppercase tracking-[0.2em] text-slate-400">{L.language}</span>
                 <select
                   value={draftSettings?.language ?? "en"}
@@ -4291,17 +4676,6 @@ function App() {
                   <label className="flex items-center gap-2">
                     <input
                       type="checkbox"
-                      checked={Boolean(draftSettings?.show_discord_tab ?? true)}
-                      onChange={(event) => {
-                        const nextValue = event.currentTarget.checked;
-                        updateDraftSettings((current) => ({ ...current, show_discord_tab: nextValue }));
-                      }}
-                    />
-                    {L.showDiscord}
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
                       checked={Boolean(draftSettings?.show_nextcloud_tabs ?? true)}
                       onChange={(event) => {
                         const nextValue = event.currentTarget.checked;
@@ -4393,6 +4767,39 @@ function App() {
                           }}
                         />
                         {L.showInstallRepair}
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draftSettings?.dev_show_presets ?? false)}
+                          onChange={(event) => {
+                            const nextValue = event.currentTarget.checked;
+                            updateDraftSettings((current) => ({ ...current, dev_show_presets: nextValue }));
+                          }}
+                        />
+                        {L.showPresets}
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draftSettings?.dev_show_model_viewer ?? false)}
+                          onChange={(event) => {
+                            const nextValue = event.currentTarget.checked;
+                            updateDraftSettings((current) => ({ ...current, dev_show_model_viewer: nextValue }));
+                          }}
+                        />
+                        {L.showModelViewer}
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draftSettings?.show_discord_tab ?? true)}
+                          onChange={(event) => {
+                            const nextValue = event.currentTarget.checked;
+                            updateDraftSettings((current) => ({ ...current, show_discord_tab: nextValue }));
+                          }}
+                        />
+                        {L.showDiscord}
                       </label>
                       <label className="flex items-center gap-2">
                         <input

@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
-const releaseDir = path.join(root, "src-tauri", "target", "release");
+const targetDir = process.env.CARGO_TARGET_DIR
+  ? path.resolve(process.env.CARGO_TARGET_DIR)
+  : path.join(root, "src-tauri", "target");
+const releaseDir = path.join(targetDir, "release");
 
 const managerExe = path.join(releaseDir, "mod-manager-v2.exe");
 const updaterExe = path.join(releaseDir, "updater.exe");
