@@ -1,0 +1,97 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+
+# Local env files
+*.local
+.env
+.env.*
+!.env.example
+
+# Tauri build output (compiled in src-tauri/target)
+src-tauri/target/
+
+# Tauri generated schema files
+src-tauri/gen/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Windows thumbnail cache
+Thumbs.db
+ehthumbs.db
+
+legacy_versions
+legacy_versions/resources.zip
+legacy_versions/OldVersions/
+
+# Local scratch and manual release staging
+tmp/
+releases/
+
+# Experimental app sources, configuration, and generated output
+/src-experimental/
+/dist-experimental/
+/vite.experimental.config.ts
+/tsconfig.experimental.json
+/src-tauri/tauri.experimental.conf.json
+/src-tauri/src/lib_experimental.rs
+/src-tauri/src/main_experimental.rs
+/src-tauri/src/model_viewer_experimental.rs
+/src-tauri/icons/icon-experimental.ico
+/src-tauri/icons/icon-experimental.jpg
+/scripts/build-experimental-binary.mjs
+/scripts/deploy-experimental.mjs
+
+# Test reports and tool caches
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+storybook-static/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# Local data and credentials
+*.db
+*.sqlite
+*.sqlite3
+*.db-shm
+*.db-wal
+*.pem
+*.key
+*.p12
+*.pfx
+*.local.*
+
+# Crash dumps and editor backups
+*.dmp
+*.stackdump
+*.orig
+*.rej
+.history/
+.vscode-test/
+
+# Generated files
+/Og_Readme/
