@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source("./");
 
 @theme {
   --font-display: "Segoe UI", "Trebuchet MS", sans-serif;

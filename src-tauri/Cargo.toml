@@ -7,6 +7,7 @@ edition = "2021"
 default-run = "mod-manager-v2"
 
 [features]
+custom-protocol = ["tauri/custom-protocol"]
 experimental-bin = []
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -33,6 +34,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+indexmap = { version = "1.9.3", features = ["std", "serde-1"] }
 
 [dependencies]
 tauri = { version = "2", features = ["unstable", "image-png", "image-ico"] }

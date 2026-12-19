@@ -1,4 +1,4 @@
-export type GameKey = "gi" | "hsr" | "wuwa" | "zzz" | "end";
+export type GameKey = "gi" | "hsr" | "wuwa" | "zzz" | "end" | "sp";
 
 export type CategoryKey =
   | "characters"
@@ -6,6 +6,7 @@ export type CategoryKey =
   | "ui"
   | "objects"
   | "npcs"
+  | "npc"
   | "buffervalues";
 
 export interface BrowseType {

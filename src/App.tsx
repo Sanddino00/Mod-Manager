@@ -68,6 +68,14 @@ type DownloadRecord = {
   finishedAt?: number;
 };
 
+function modPreviewFolderPath(game: GameKey, path: string): string {
+  if (game !== "sp") return path;
+  const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const fileName = path.slice(separator + 1).toLowerCase();
+  if (!fileName.endsWith(".pak") && !fileName.endsWith(".pak.disabled")) return path;
+  return separator >= 0 ? path.slice(0, separator) : path;
+}
+
 type AppLanguage = "en" | "de";
 
 type ExperimentalLayout = "main" | "studio" | "sidebar" | "launchpad" | "dock" | "mosaic" | "right-rail";
@@ -220,6 +228,11 @@ const GAME_THEME_SKINS: Record<GameKey, GameThemeSkin> = {
     shellPanel: "border border-lime-200/20 bg-emerald-950/28 shadow-[0_28px_110px_rgba(6,22,14,0.56)] backdrop-blur-md",
     panel: "border border-lime-200/14 bg-emerald-950/38 shadow-[0_22px_80px_rgba(6,18,12,0.4)]",
   },
+  sp: {
+    shell: "min-h-screen bg-[radial-gradient(circle_at_14%_10%,_rgba(199,210,254,0.18),_transparent_24%),radial-gradient(circle_at_82%_14%,_rgba(148,163,184,0.16),_transparent_28%),linear-gradient(180deg,_#171a2d_0%,_#20243a_48%,_#0d1020_100%)] text-slate-100",
+    shellPanel: "border border-indigo-200/18 bg-slate-950/34 shadow-[0_28px_110px_rgba(12,14,38,0.56)] backdrop-blur-md",
+    panel: "border border-indigo-200/12 bg-slate-950/44 shadow-[0_22px_80px_rgba(12,14,38,0.4)]",
+  },
 };
 
 const GAME_CARD_IDENTITIES: Record<GameKey, GameCardIdentity> = {
@@ -247,6 +260,11 @@ const GAME_CARD_IDENTITIES: Record<GameKey, GameCardIdentity> = {
     tagline: "Frontier sci-fi",
     overlay: "radial-gradient(circle at 82% 14%, rgba(163, 230, 53, 0.16), transparent 28%), radial-gradient(circle at 24% 84%, rgba(74, 222, 128, 0.14), transparent 34%)",
     badge: "Frontier Green",
+  },
+  sp: {
+    tagline: "PAK-based mod support",
+    overlay: "radial-gradient(circle at 82% 14%, rgba(199, 210, 254, 0.16), transparent 28%), radial-gradient(circle at 24% 84%, rgba(148, 163, 184, 0.14), transparent 34%)",
+    badge: "Silver Palace",
   },
 };
 
@@ -1243,9 +1261,21 @@ function App() {
           notes: pendingChangelog.notes,
         });
       }
-      const nextGame = nextState.settings.last_selected_game;
-      setState(nextState);
-      setDraftSettings(nextState.settings);
+      const nextGame = GAME_ORDER.includes(nextState.settings.last_selected_game)
+        ? nextState.settings.last_selected_game
+        : "gi";
+      const resolvedState =
+        nextGame === nextState.settings.last_selected_game
+          ? nextState
+          : {
+              ...nextState,
+              settings: {
+                ...nextState.settings,
+                last_selected_game: nextGame,
+              },
+            };
+      setState(resolvedState);
+      setDraftSettings(resolvedState.settings);
       setActiveGame(nextGame);
       const overviewEntries = await Promise.all(
         GAME_ORDER.map(async (gameId) => {
@@ -1383,6 +1413,7 @@ function App() {
 
           for (const entry of toDisable) {
             await invoke<string>("toggle_mod_folder", {
+              game: highlightedGame,
               path: entry.path,
             }).catch(() => {});
           }
@@ -1504,7 +1535,8 @@ function App() {
   }
 
   async function loadModDetails(path: string) {
-    if (modDetails?.mod_path !== path) {
+    const detailsPath = modPreviewFolderPath(highlightedGame, path);
+    if (modDetails?.mod_path !== detailsPath) {
       setIniSection(null);
       setIniEditPath(null);
     }
@@ -1516,9 +1548,9 @@ function App() {
 
     try {
       const [nextDetails, images, presets] = await Promise.all([
-        invoke<ModDetailSummary>("load_mod_details", { path }),
-        invoke<string[]>("find_mod_preview_images", { path }),
-        invoke<ModTogglePreset[]>("load_mod_toggle_presets", { modPath: path }),
+        invoke<ModDetailSummary>("load_mod_details", { path: detailsPath }),
+        invoke<string[]>("find_mod_preview_images", { path: detailsPath }),
+        invoke<ModTogglePreset[]>("load_mod_toggle_presets", { modPath: detailsPath }),
       ]);
       setModDetails(nextDetails);
       setModTogglePresets(presets);
@@ -2092,7 +2124,7 @@ function App() {
     setTogglePath(path);
 
     try {
-      await invoke<string>("toggle_mod_folder", { path });
+      await invoke<string>("toggle_mod_folder", { game: highlightedGame, path });
       await loadGameState(highlightedGame, itemMods.item_id, { showItemLoading: false });
     } catch (toggleError) {
       setScanError(toggleError instanceof Error ? toggleError.message : String(toggleError));
@@ -2196,12 +2228,12 @@ function App() {
       }
 
       const previewPath = await invoke<string>("copy_mod_preview_image", {
-        modPath,
+        modPath: modPreviewFolderPath(highlightedGame, modPath),
         imagePath,
       });
 
       setSaveMessage(`Copied preview to ${previewPath}.`);
-      if (modDetails?.mod_path === modPath) {
+      if (modDetails?.mod_path === modPreviewFolderPath(highlightedGame, modPath)) {
         await loadModDetails(modPath);
       }
     } catch (err) {
@@ -2812,7 +2844,7 @@ function App() {
     }
 
     setUpdateDownloading(true);
-    setUpdateMsg(null);
+    setUpdateMsg("Downloading resources update… The app will remain available while it completes.");
     try {
       const result = await invoke<string>("download_and_update_resources", {
         url: info.resources_url,
@@ -3661,6 +3693,7 @@ function App() {
                   wuwa: "",
                   zzz: "",
                   end: "",
+                  sp: "",
                 }}
                 onGameSelect={(gameId) => {
                   void handleGameSelect(gameId);
@@ -3684,6 +3717,7 @@ function App() {
                 wuwa: sideLink,
                 zzz: sideLink,
                 end: sideLink,
+                sp: sideLink,
               };
             })()}
             onGameSelect={(gameId) => {
@@ -3715,7 +3749,7 @@ function App() {
           </section>
         ) : null}
         {isMainAppLayout && (activeCategory !== "characters" || managerCharacterView !== "workspace") ? (
-          <section className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+          <section className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
             {GAME_ORDER.map(renderGameCard)}
           </section>
         ) : null}
@@ -4241,7 +4275,7 @@ function App() {
                     key={mod.path}
                     className={clsx(
                       "cursor-pointer rounded-[20px] border bg-white/4 p-3 transition",
-                      modDetails?.mod_path === mod.path
+                      modDetails?.mod_path === modPreviewFolderPath(highlightedGame, mod.path)
                         ? "border-cyan-300/35 bg-cyan-300/10"
                         : "border-white/8 hover:border-white/25 hover:bg-white/8",
                     )}
@@ -4311,17 +4345,19 @@ function App() {
                             <>
                               <div className="flex items-center gap-2">
                                 <p className="text-base font-medium text-white">{mod.display_name}</p>
-                                <button
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    setRenamingModPath(mod.path);
-                                    setRenameModInput(mod.display_name);
-                                  }}
-                                  className="rounded-lg border border-white/10 px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-slate-200 transition hover:bg-white/8"
-                                >
-                                  Rename
-                                </button>
+                                {highlightedGame !== "sp" ? (
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setRenamingModPath(mod.path);
+                                      setRenameModInput(mod.display_name);
+                                    }}
+                                    className="rounded-lg border border-white/10 px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-slate-200 transition hover:bg-white/8"
+                                  >
+                                    Rename
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   onClick={(event) => {
@@ -5212,7 +5248,7 @@ function App() {
                       updateDraftSettings((current) => ({
                         ...current,
                         nextcloud_links: {
-                          ...(current.nextcloud_links ?? { gi: "", hsr: "", wuwa: "", zzz: "", end: "" }),
+                          ...(current.nextcloud_links ?? { gi: "", hsr: "", wuwa: "", zzz: "", end: "", sp: "" }),
                           [gameId]: nextLink,
                         },
                       }));

@@ -1,6 +1,6 @@
 import type { BrowseGameData, CategoryKey, GameDefinition, GameKey } from "../types";
 
-export const GAME_ORDER: GameKey[] = ["gi", "hsr", "wuwa", "zzz", "end"];
+export const GAME_ORDER: GameKey[] = ["gi", "hsr", "wuwa", "zzz", "end", "sp"];
 
 export const CATEGORY_ORDER: CategoryKey[] = [
   "characters",
@@ -52,6 +52,14 @@ export const GAMES: Record<GameKey, GameDefinition> = {
     description: "Newest target game in the matrix, designed to slot into the same data-driven configuration.",
     categories: CATEGORY_ORDER,
   },
+  sp: {
+    id: "sp",
+    name: "Silver Palace",
+    shortLabel: "SP",
+    accent: "#c7d2fe",
+    description: "PAK-based mod support for Silver Palace.",
+    categories: ["characters", "npc", "objects", "ui", "weapons"],
+  },
 };
 
 export const GAMEBANANA_URLS: Record<GameKey, string> = {
@@ -60,6 +68,7 @@ export const GAMEBANANA_URLS: Record<GameKey, string> = {
   wuwa: "https://gamebanana.com/games/20357",
   zzz: "https://gamebanana.com/games/19567",
   end: "https://gamebanana.com/games/21842",
+  sp: "https://gamebanana.com/games/24145",
 };
 
 export const ARCA_GAMES = ["gi", "hsr", "wuwa", "zzz"] as const;
@@ -141,6 +150,14 @@ export const BROWSE_GAME_DATA: Record<GameKey, BrowseGameData> = {
       { name: "Weapons", id: 42772 },
       { name: "UI", id: 42706 },
       { name: "Other", id: 42780 },
+    ],
+  },
+  sp: {
+    gameId: "24145",
+    types: [
+      { name: "Skins", id: 52707 },
+      { name: "Other/Misc", id: 42897 },
+      { name: "Gameplay", id: 52689 },
     ],
   },
 };

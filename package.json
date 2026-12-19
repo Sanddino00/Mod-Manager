@@ -12,7 +12,7 @@
     "build:experimental:binary": "node scripts/build-experimental-binary.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
-    "tauri:build:all": "tauri build && cargo build --manifest-path src-tauri/Cargo.toml --bin updater --release && node scripts/verify-release-artifacts.mjs",
+    "tauri:build:all": "tauri build --features custom-protocol && cargo build --manifest-path src-tauri/Cargo.toml --bin updater --release && node scripts/verify-release-artifacts.mjs",
     "tauri:build:experimental": "npm run build:experimental && npm run build:experimental:binary && node scripts/deploy-experimental.mjs",
     "compile": "npm run tauri:build:all"
   },

@@ -30,7 +30,7 @@ const APP_RELEASES_API: &str =
 const RESOURCES_RELEASES_API: &str =
     "https://api.github.com/repos/Sanddino00/Resources-for-Fixmanager-and-Modmanager/releases/latest";
 const CUSTOM_FIXES_DIR_NAME: &str = "custom fixes";
-const STOCK_GAME_KEYS: [&str; 5] = ["gi", "hsr", "wuwa", "zzz", "end"];
+const STOCK_GAME_KEYS: [&str; 6] = ["gi", "hsr", "wuwa", "zzz", "end", "sp"];
 const ICON_DIR_CANDIDATES: [&str; 3] = ["Icon", "Icons", "icons"];
 const DEV_BACKGROUND_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
@@ -229,6 +229,124 @@ const CATEGORY_KEYS: [&str; 6] = [
     "npcs",
     "buffervalues",
 ];
+
+const SILVER_PALACE_CATEGORY_KEYS: [&str; 5] = ["characters", "npc", "objects", "ui", "weapons"];
+
+fn mod_folder_categories(game: &str) -> &'static [&'static str] {
+    if game.eq_ignore_ascii_case("sp") {
+        &SILVER_PALACE_CATEGORY_KEYS
+    } else {
+        &CATEGORY_KEYS
+    }
+}
+
+#[cfg(test)]
+mod silver_palace_tests {
+    use super::*;
+
+    #[test]
+    fn scaffold_categories_exclude_buffer_values() {
+        assert_eq!(
+            mod_folder_categories("sp"),
+            &["characters", "npc", "objects", "ui", "weapons"]
+        );
+        assert!(!mod_folder_categories("sp").contains(&"buffervalues"));
+        assert!(mod_folder_categories("gi").contains(&"buffervalues"));
+    }
+
+    #[test]
+    fn pak_entries_use_their_mod_folder_name() {
+        let root = unique_temp_dir("silver_palace_pak_display_name");
+        let mod_folder = root.join("Moonlit Outfit");
+        fs::create_dir_all(&mod_folder).expect("create mod folder");
+        let pak_path = mod_folder.join("binary_asset_pack.pak");
+        fs::write(&pak_path, b"pak").expect("create PAK file");
+
+        let mods = scan_mod_entries_for_game("sp", &root);
+
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].display_name, "Moonlit Outfit");
+        assert_eq!(mods[0].name, "binary_asset_pack.pak");
+        assert_eq!(PathBuf::from(&mods[0].path), pak_path);
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn pak_toggle_and_game_preset_rename_paks_in_place() {
+        let root = unique_temp_dir("silver_palace_pak_toggle");
+        let mod_folder = root.join("characters").join("hero").join("Moonlit Outfit");
+        fs::create_dir_all(&mod_folder).expect("create mod folder");
+        let pak_path = mod_folder.join("binary_asset_pack.pak");
+        fs::write(&pak_path, b"pak").expect("create PAK file");
+
+        let disabled_path = PathBuf::from(
+            toggle_mod_folder(Some("sp".to_string()), normalize_path(&pak_path))
+                .expect("disable PAK"),
+        );
+        assert_eq!(
+            disabled_path.file_name().and_then(|name| name.to_str()),
+            Some("binary_asset_pack.pak.disabled")
+        );
+        assert_eq!(disabled_path.parent(), Some(mod_folder.as_path()));
+
+        let changed = apply_game_mod_states(
+            "sp",
+            &root,
+            &[GameModPresetEntry {
+                path: "characters/hero/moonlit outfit/binary_asset_pack.pak".to_string(),
+                enabled: true,
+            }],
+        )
+        .expect("restore PAK through preset");
+        assert_eq!(changed, 1);
+        assert!(pak_path.is_file());
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn explorer_target_for_a_pak_is_its_parent_folder() {
+        let root = unique_temp_dir("silver_palace_explorer_target");
+        let mod_folder = root.join("Moonlit Outfit");
+        fs::create_dir_all(&mod_folder).expect("create mod folder");
+        let pak_path = mod_folder.join("binary_asset_pack.pak");
+        fs::write(&pak_path, b"pak").expect("create PAK file");
+
+        assert_eq!(explorer_target_path(&pak_path), mod_folder);
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn pak_preview_loads_images_from_the_containing_mod_folder() {
+        let root = unique_temp_dir("silver_palace_pak_preview");
+        let mod_folder = root.join("Moonlit Outfit");
+        fs::create_dir_all(&mod_folder).expect("create mod folder");
+        let pak_path = mod_folder.join("binary_asset_pack.pak");
+        let preview_path = mod_folder.join("preview.png");
+        let selected_image = root.join("selected.png");
+        fs::write(&pak_path, b"pak").expect("create PAK file");
+        fs::write(&preview_path, b"preview").expect("create mod preview");
+        fs::write(&selected_image, b"selected").expect("create selected image");
+
+        let details = load_mod_details(normalize_path(&pak_path)).expect("load PAK details");
+        let previews = find_mod_preview_images(normalize_path(&pak_path));
+        let copied = copy_mod_preview_image(
+            normalize_path(&pak_path),
+            normalize_path(&selected_image),
+        )
+        .expect("copy preview into PAK's mod folder");
+
+        assert_eq!(details.mod_path, normalize_path(&mod_folder));
+        assert!(previews
+            .iter()
+            .any(|image| PathBuf::from(image) == preview_path));
+        assert_eq!(PathBuf::from(copied).parent(), Some(mod_folder.as_path()));
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+}
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -495,6 +613,16 @@ fn extract_item_id(value: &Value) -> Option<String> {
         .filter(|item_id| !item_id.is_empty())
 }
 
+fn catalog_category_name(game: &str, category: &str) -> String {
+    if game.eq_ignore_ascii_case("sp")
+        && (category.eq_ignore_ascii_case("npcs") || category.eq_ignore_ascii_case("npc"))
+    {
+        "npc".to_string()
+    } else {
+        category.to_string()
+    }
+}
+
 fn collect_category_items(
     resources_dir: &Path,
     settings: &Value,
@@ -510,7 +638,9 @@ fn collect_category_items(
         )];
     }
 
-    let builtin_entries = read_json_array(&resources_dir.join(format!("{category}_{game}.json")));
+    let catalog_category = catalog_category_name(game, category);
+    let builtin_entries =
+        read_json_array(&resources_dir.join(format!("{catalog_category}_{game}.json")));
     let custom_entries = if category.eq_ignore_ascii_case("characters") {
         read_json_array(&resources_dir.join(format!("addedCharacters_{game}.json")))
     } else {
@@ -773,7 +903,7 @@ fn extract_ini_toggle_entries(ini_path: &Path) -> Vec<IniToggleEntry> {
     toggles
 }
 
-fn scan_mod_entries(folder: &Path) -> Vec<ModEntrySummary> {
+fn scan_mod_entries_for_game(game: &str, folder: &Path) -> Vec<ModEntrySummary> {
     fn directory_added_epoch(path: &Path) -> Option<u64> {
         let metadata = fs::metadata(path).ok()?;
         let timestamp = metadata
@@ -786,30 +916,79 @@ fn scan_mod_entries(folder: &Path) -> Vec<ModEntrySummary> {
             .map(|value| value.as_secs())
     }
 
-    let mut mods = fs::read_dir(folder)
-        .ok()
-        .into_iter()
-        .flat_map(|entries| entries.filter_map(Result::ok))
-        .filter_map(|entry| {
-            let path = entry.path();
+    let mut mods = if game.eq_ignore_ascii_case("sp") {
+        fn collect_paks(folder: &Path, mod_root: &Path, mods: &mut Vec<ModEntrySummary>) {
+            let Ok(entries) = fs::read_dir(folder) else {
+                return;
+            };
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect_paks(&path, mod_root, mods);
+                    continue;
+                }
 
-            if !path.is_dir() {
-                return None;
+                let name = entry.file_name().to_string_lossy().to_string();
+                let disabled = name.to_ascii_lowercase().ends_with(".pak.disabled");
+                if !name.to_ascii_lowercase().ends_with(".pak") && !disabled {
+                    continue;
+                }
+                let fallback_name = if disabled {
+                    name[..name.len().saturating_sub(".pak.disabled".len())].to_string() + ".pak"
+                } else {
+                    name.clone()
+                };
+                let display_name = path
+                    .strip_prefix(mod_root)
+                    .ok()
+                    .and_then(Path::parent)
+                    .and_then(|parent| parent.components().next())
+                    .map(|component| component.as_os_str().to_string_lossy().to_string())
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| {
+                        mod_root
+                            .file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                    })
+                    .unwrap_or(fallback_name);
+
+                mods.push(ModEntrySummary {
+                    name,
+                    display_name,
+                    path: normalize_path(&path),
+                    disabled,
+                    time_added_epoch: directory_added_epoch(&path),
+                });
             }
+        }
 
-            let name = entry.file_name().to_string_lossy().to_string();
-            let disabled = name.starts_with("DISABLED_");
-            let display_name = name.replacen("DISABLED_", "", 1);
+        let mut pak_mods = Vec::new();
+        collect_paks(folder, folder, &mut pak_mods);
+        pak_mods
+    } else {
+        fs::read_dir(folder)
+            .ok()
+            .into_iter()
+            .flat_map(|entries| entries.filter_map(Result::ok))
+            .filter_map(|entry| {
+                let path = entry.path();
+                if !path.is_dir() {
+                    return None;
+                }
 
-            Some(ModEntrySummary {
-                name,
-                display_name,
-                path: normalize_path(&path),
-                disabled,
-                time_added_epoch: directory_added_epoch(&path),
+                let name = entry.file_name().to_string_lossy().to_string();
+                let disabled = name.starts_with("DISABLED_");
+                let display_name = name.replacen("DISABLED_", "", 1);
+                Some(ModEntrySummary {
+                    name,
+                    display_name,
+                    path: normalize_path(&path),
+                    disabled,
+                    time_added_epoch: directory_added_epoch(&path),
+                })
             })
-        })
-        .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+    };
 
     mods.sort_by(|left, right| {
         left.display_name
@@ -820,8 +999,8 @@ fn scan_mod_entries(folder: &Path) -> Vec<ModEntrySummary> {
     mods
 }
 
-fn summarize_item_folder(item_id: String, folder: &Path) -> ItemScanSummary {
-    let mods = scan_mod_entries(folder);
+fn summarize_item_folder(game: &str, item_id: String, folder: &Path) -> ItemScanSummary {
+    let mods = scan_mod_entries_for_game(game, folder);
     let total_mods = mods.len();
     let disabled_mods = mods.iter().filter(|entry| entry.disabled).count();
     let enabled_mods = total_mods.saturating_sub(disabled_mods);
@@ -938,6 +1117,7 @@ fn resolve_icon_path(icon_dirs: &[String], item_id: &str) -> Option<String> {
 }
 
 fn summarize_item_catalog_entry(
+    game: &str,
     item_id: String,
     item_name: String,
     favorite: bool,
@@ -945,7 +1125,7 @@ fn summarize_item_catalog_entry(
     folder: &Path,
     icon_dirs: &[String],
 ) -> ItemCatalogEntry {
-    let mods = scan_mod_entries(folder);
+    let mods = scan_mod_entries_for_game(game, folder);
     let total_mods = mods.len();
     let disabled_mods = mods.iter().filter(|entry| entry.disabled).count();
     let enabled_mods = total_mods.saturating_sub(disabled_mods);
@@ -965,14 +1145,14 @@ fn summarize_item_catalog_entry(
     }
 }
 
-fn summarize_category_folder(category: &str, mod_root: &Path) -> CategoryScanSummary {
+fn summarize_category_folder(game: &str, category: &str, mod_root: &Path) -> CategoryScanSummary {
     let folder = mod_root.join(category_folder_name(category));
     let exists = folder.is_dir();
     let mut items = Vec::new();
 
     if exists {
         if category.eq_ignore_ascii_case("buffervalues") {
-            items.push(summarize_item_folder("__root__".to_string(), &folder));
+            items.push(summarize_item_folder(game, "__root__".to_string(), &folder));
         } else {
             let mut item_folders = fs::read_dir(&folder)
                 .ok()
@@ -991,7 +1171,7 @@ fn summarize_category_folder(category: &str, mod_root: &Path) -> CategoryScanSum
             item_folders.sort_by(|left, right| left.0.to_lowercase().cmp(&right.0.to_lowercase()));
 
             for (item_id, path) in item_folders {
-                items.push(summarize_item_folder(item_id, &path));
+                items.push(summarize_item_folder(game, item_id, &path));
             }
         }
     }
@@ -1020,6 +1200,7 @@ fn default_mod_paths(_base_dir: &Path) -> Value {
         "wuwa": "",
         "zzz": "",
         "end": "",
+        "sp": "",
     })
 }
 
@@ -1265,7 +1446,8 @@ fn default_settings(base_dir: &Path) -> Value {
             "hsr": "",
             "wuwa": "",
             "zzz": "",
-            "end": ""
+            "end": "",
+            "sp": ""
         },
         "nextcloud_side_link": "",
         "theme": "dark",
@@ -1639,9 +1821,9 @@ fn scan_game_mods(game: String, mod_root: String) -> Result<GameScanSummary, Str
     let mod_root_path = PathBuf::from(&mod_root);
     let exists = mod_root_path.is_dir();
 
-    let categories = CATEGORY_KEYS
-        .into_iter()
-        .map(|category| summarize_category_folder(category, &mod_root_path))
+    let categories = mod_folder_categories(&game)
+        .iter()
+        .map(|category| summarize_category_folder(&game, category, &mod_root_path))
         .collect::<Vec<_>>();
 
     let total_items = categories.iter().map(|category| category.total_items).sum();
@@ -1674,7 +1856,7 @@ fn load_game_inventory(game: String, mod_root: String) -> Result<GameInventorySu
     let mod_root_path = PathBuf::from(&mod_root);
     let icons_base = resources_dir.join("icons");
 
-    let categories = CATEGORY_KEYS
+    let categories = mod_folder_categories(&game)
         .iter()
         .map(|category| {
             let category_folder = build_item_folder_path(&mod_root_path, category, None);
@@ -1684,6 +1866,7 @@ fn load_game_inventory(game: String, mod_root: String) -> Result<GameInventorySu
                 "wuwa" => "wuwa",
                 "zzz" => "zzz",
                 "end" => "end",
+                "sp" => "sp",
                 _ => game.as_str(),
             };
             let icon_candidates = vec![
@@ -1716,6 +1899,7 @@ fn load_game_inventory(game: String, mod_root: String) -> Result<GameInventorySu
                     let item_folder =
                         build_item_folder_path(&mod_root_path, category, Some(&item_id));
                     summarize_item_catalog_entry(
+                        &game,
                         item_id,
                         item_name,
                         favorite,
@@ -1751,7 +1935,7 @@ fn load_item_mods(
     mod_root: String,
 ) -> Result<ItemModsSummary, String> {
     let item_path = build_item_folder_path(Path::new(&mod_root), &category, Some(&item_id));
-    let mods = scan_mod_entries(&item_path);
+    let mods = scan_mod_entries_for_game(&game, &item_path);
     let total_mods = mods.len();
     let disabled_mods = mods.iter().filter(|entry| entry.disabled).count();
     let enabled_mods = total_mods.saturating_sub(disabled_mods);
@@ -1771,11 +1955,39 @@ fn load_item_mods(
 }
 
 #[tauri::command]
-fn toggle_mod_folder(path: String) -> Result<String, String> {
+fn toggle_mod_folder(game: Option<String>, path: String) -> Result<String, String> {
     let current_path = PathBuf::from(&path);
 
+    if game
+        .as_deref()
+        .is_some_and(|value| value.eq_ignore_ascii_case("sp"))
+        && (current_path.is_file()
+            || current_path
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("disabled")))
+    {
+        let name = current_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .ok_or_else(|| "Invalid PAK file name".to_string())?;
+        let next_path = if name.to_ascii_lowercase().ends_with(".pak.disabled") {
+            PathBuf::from(name[..name.len().saturating_sub(".disabled".len())].to_string())
+        } else if name.to_ascii_lowercase().ends_with(".pak") {
+            PathBuf::from(format!("{name}.disabled"))
+        } else {
+            return Err("Silver Palace mod is not a PAK file".to_string());
+        };
+        let next_path = current_path
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(next_path);
+        fs::rename(&current_path, &next_path).map_err(|err| err.to_string())?;
+        return Ok(normalize_path(&next_path));
+    }
+
     if !current_path.is_dir() {
-        return Err("Mod folder not found".to_string());
+        return Err("Mod folder or PAK file not found".to_string());
     }
 
     let is_disabled = current_path
@@ -2416,7 +2628,7 @@ fn launch_fix_script_source(game: String, script_name: String) -> Result<bool, S
 
 #[tauri::command]
 fn load_mod_details(path: String) -> Result<ModDetailSummary, String> {
-    let mod_path = PathBuf::from(&path);
+    let mod_path = mod_preview_directory(&PathBuf::from(&path));
     if !mod_path.is_dir() {
         return Err("Mod folder not found".to_string());
     }
@@ -2435,6 +2647,20 @@ fn load_mod_details(path: String) -> Result<ModDetailSummary, String> {
         ini_path: ini_path.as_ref().map(|value| normalize_path(value)),
         toggles,
     })
+}
+
+fn mod_preview_directory(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if (name.ends_with(".pak") || name.ends_with(".pak.disabled"))
+        && path.is_file()
+    {
+        return path.parent().unwrap_or(path).to_path_buf();
+    }
+    path.to_path_buf()
 }
 
 #[tauri::command]
@@ -2589,7 +2815,7 @@ fn build_preview_glb_from_dump(
 
 #[tauri::command]
 fn find_mod_preview_images(path: String) -> Vec<String> {
-    let root = PathBuf::from(&path);
+    let root = mod_preview_directory(&PathBuf::from(&path));
     if !root.is_dir() {
         return Vec::new();
     }
@@ -2656,7 +2882,7 @@ fn find_mod_preview_images(path: String) -> Vec<String> {
 
 #[tauri::command]
 fn copy_mod_preview_image(mod_path: String, image_path: String) -> Result<String, String> {
-    let mod_dir = PathBuf::from(&mod_path);
+    let mod_dir = mod_preview_directory(&PathBuf::from(&mod_path));
     if !mod_dir.is_dir() {
         return Err(format!("Mod folder not found: {mod_path}"));
     }
@@ -5895,7 +6121,7 @@ fn ensure_dev_app_scaffold(install_base: &Path) -> Result<(), String> {
     fs::create_dir_all(app_root.join("icon")).map_err(|err| err.to_string())?;
     fs::create_dir_all(app_root.join("all")).map_err(|err| err.to_string())?;
     let icons_root = app_root.join("icons");
-    for game in ["genshin", "wuwa", "star rail", "zzz", "end"] {
+    for game in ["genshin", "wuwa", "star rail", "zzz", "end", "sp"] {
         fs::create_dir_all(icons_root.join(game)).map_err(|err| err.to_string())?;
     }
 
@@ -6610,6 +6836,20 @@ fn resolve_extracted_resources_root(extract_root: &Path) -> PathBuf {
     extract_root.to_path_buf()
 }
 
+fn is_catalog_json_for_update(source: &Path) -> bool {
+    let Some(name) = source.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !source.is_file() {
+        return false;
+    }
+
+    (name.starts_with("characters_") && name.ends_with(".json"))
+        || SILVER_PALACE_CATEGORY_KEYS.iter().any(|category| {
+            name.eq_ignore_ascii_case(&format!("{category}_sp.json"))
+        })
+}
+
 fn sync_resources_with_cleanup(extracted_root: &Path, resources_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(resources_dir).map_err(|err| err.to_string())?;
 
@@ -6622,17 +6862,10 @@ fn sync_resources_with_cleanup(extracted_root: &Path, resources_dir: &Path) -> R
     for entry in fs::read_dir(&payload_root).map_err(|err| err.to_string())? {
         let entry = entry.map_err(|err| err.to_string())?;
         let source = entry.path();
-        let is_character_catalog = source
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(|name| {
-                name.starts_with("characters_") && name.ends_with(".json") && source.is_file()
-            })
-            .unwrap_or(false);
-        if is_character_catalog {
+        if is_catalog_json_for_update(&source) {
             fs::copy(&source, resources_dir.join(entry.file_name())).map_err(|err| {
                 format!(
-                    "Could not update character catalog {}: {err}",
+                    "Could not update catalog {}: {err}",
                     source.display()
                 )
             })?;
@@ -6951,11 +7184,60 @@ fn stable_game_mod_path(path: &Path, mod_root: &Path) -> Result<String, String> 
     Ok(components.join("/").to_ascii_lowercase())
 }
 
-fn collect_game_mod_directories(mod_root: &Path) -> Result<Vec<(PathBuf, String, bool)>, String> {
+fn collect_game_mod_directories(
+    game: &str,
+    mod_root: &Path,
+) -> Result<Vec<(PathBuf, String, bool)>, String> {
     if !mod_root.is_dir() {
         return Err(format!("Game mod folder not found: {}", mod_root.display()));
     }
     let mut result = Vec::new();
+    if game.eq_ignore_ascii_case("sp") {
+        fn collect_sp_paks(
+            folder: &Path,
+            mod_root: &Path,
+            result: &mut Vec<(PathBuf, String, bool)>,
+        ) -> Result<(), String> {
+            for entry in fs::read_dir(folder).map_err(|err| err.to_string())? {
+                let entry = entry.map_err(|err| err.to_string())?;
+                let path = entry.path();
+                if path.is_dir() {
+                    collect_sp_paks(&path, mod_root, result)?;
+                    continue;
+                }
+
+                let name = entry.file_name().to_string_lossy().to_string();
+                let lower = name.to_ascii_lowercase();
+                let disabled = lower.ends_with(".pak.disabled");
+                if !disabled && !lower.ends_with(".pak") {
+                    continue;
+                }
+
+                let relative = path
+                    .strip_prefix(mod_root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let stable = if disabled {
+                    relative[..relative.len().saturating_sub(".disabled".len())].to_string()
+                } else {
+                    relative
+                }
+                .to_ascii_lowercase();
+                result.push((path, stable, !disabled));
+            }
+            Ok(())
+        }
+
+        for category in &SILVER_PALACE_CATEGORY_KEYS {
+            let category_dir = mod_root.join(category_folder_name(category));
+            if category_dir.is_dir() {
+                collect_sp_paks(&category_dir, mod_root, &mut result)?;
+            }
+        }
+        return Ok(result);
+    }
+
     for category in CATEGORY_KEYS {
         let category_dir = mod_root.join(category_folder_name(category));
         if !category_dir.is_dir() {
@@ -7004,6 +7286,7 @@ fn collect_game_mod_directories(mod_root: &Path) -> Result<Vec<(PathBuf, String,
 }
 
 fn apply_game_mod_states(
+    game: &str,
     mod_root: &Path,
     saved_mods: &[GameModPresetEntry],
 ) -> Result<usize, String> {
@@ -7011,12 +7294,33 @@ fn apply_game_mod_states(
         .iter()
         .map(|entry| (entry.path.to_ascii_lowercase(), entry.enabled))
         .collect::<HashMap<_, _>>();
-    let directories = collect_game_mod_directories(mod_root)?;
+    let directories = collect_game_mod_directories(game, mod_root)?;
     let mut changed = 0;
     for (path, stable_path, currently_enabled) in directories {
         let should_enable = desired.get(&stable_path).copied().unwrap_or(false);
         if currently_enabled != should_enable {
-            set_mod_folder_enabled(&path, should_enable)?;
+            if game.eq_ignore_ascii_case("sp") && path.is_file() {
+                let name = path
+                    .file_name()
+                    .and_then(|value| value.to_str())
+                    .ok_or_else(|| "Invalid PAK file name".to_string())?;
+                let next_name = if should_enable {
+                    name.strip_suffix(".disabled").unwrap_or(name).to_string()
+                } else if name.to_ascii_lowercase().ends_with(".pak") {
+                    format!("{name}.disabled")
+                } else {
+                    name.to_string()
+                };
+                let next_path = path
+                    .parent()
+                    .unwrap_or_else(|| Path::new(""))
+                    .join(next_name);
+                if next_path != path {
+                    fs::rename(&path, &next_path).map_err(|err| err.to_string())?;
+                }
+            } else {
+                set_mod_folder_enabled(&path, should_enable)?;
+            }
             changed += 1;
         }
     }
@@ -7050,7 +7354,7 @@ fn save_game_mod_preset(
     }
 
     let mod_root = PathBuf::from(&mod_root);
-    let directories = collect_game_mod_directories(&mod_root)?;
+    let directories = collect_game_mod_directories(&game, &mod_root)?;
     let mods = directories
         .into_iter()
         .map(|(_, path, enabled)| GameModPresetEntry { path, enabled })
@@ -7106,7 +7410,7 @@ fn apply_game_mod_preset(
         .into_iter()
         .find(|preset| preset.id == preset_id && preset.game == game)
         .ok_or_else(|| "The selected game preset was not found.".to_string())?;
-    apply_game_mod_states(&mod_root, &preset.mods)
+    apply_game_mod_states(&game, &mod_root, &preset.mods)
 }
 
 fn find_mods_root(path: &Path) -> Option<PathBuf> {
@@ -7777,6 +8081,9 @@ fn ensure_buffer_values_folders(mod_paths: Value) -> Result<Vec<String>, String>
     let mut created_for: Vec<String> = Vec::new();
     if let Value::Object(paths) = &mod_paths {
         for (game, path_val) in paths {
+            if !STOCK_GAME_KEYS.contains(&game.as_str()) || game.eq_ignore_ascii_case("sp") {
+                continue;
+            }
             if let Some(path_str) = path_val.as_str() {
                 if !path_str.is_empty() {
                     let parent = PathBuf::from(path_str);
@@ -7792,6 +8099,31 @@ fn ensure_buffer_values_folders(mod_paths: Value) -> Result<Vec<String>, String>
         }
     }
     Ok(created_for)
+}
+
+#[cfg(test)]
+mod buffer_values_folder_tests {
+    use super::*;
+
+    #[test]
+    fn skips_silver_palace_and_unsupported_paths() {
+        let silver_palace_root = unique_temp_dir("silver_palace_buffer_values");
+        let unsupported_root = unique_temp_dir("unsupported_game_buffer_values");
+        fs::create_dir_all(&silver_palace_root).expect("create Silver Palace mod root");
+        fs::create_dir_all(&unsupported_root).expect("create unsupported-game mod root");
+
+        let created = ensure_buffer_values_folders(serde_json::json!({
+            "sp": normalize_path(&silver_palace_root),
+            "unknown": normalize_path(&unsupported_root),
+        }))
+        .expect("ensure BufferValues folders");
+
+        assert!(created.is_empty());
+        assert!(!silver_palace_root.join("BufferValues").exists());
+        assert!(!unsupported_root.join("BufferValues").exists());
+        fs::remove_dir_all(silver_palace_root).expect("remove test directory");
+        fs::remove_dir_all(unsupported_root).expect("remove test directory");
+    }
 }
 
 #[tauri::command]
@@ -7874,7 +8206,7 @@ fn create_mod_folder_scaffold_internal(game: &str, mod_root: &str) -> Result<usi
         Ok(())
     };
 
-    for category in CATEGORY_KEYS {
+    for category in mod_folder_categories(game) {
         let category_path = build_item_folder_path(&mod_root_path, category, None);
         ensure_dir(category_path.clone())?;
 
@@ -8720,12 +9052,21 @@ fn remove_installed_source_file(source: &Path, installed_preview: Option<&Path>)
 
 #[tauri::command]
 fn open_in_explorer(path: String) -> Result<(), String> {
-    let native = path.replace('/', "\\");
+    let target = explorer_target_path(Path::new(&path));
+    let native = local_path(&target).replace('/', "\\");
     Command::new("explorer")
         .arg(&native)
         .spawn()
         .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+fn explorer_target_path(path: &Path) -> PathBuf {
+    if path.is_file() {
+        path.parent().unwrap_or(path).to_path_buf()
+    } else {
+        path.to_path_buf()
+    }
 }
 
 #[tauri::command]
@@ -9525,12 +9866,25 @@ fn migrate_legacy_install(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn download_and_update_resources(
+async fn download_and_update_resources(
     app: tauri::AppHandle,
     url: String,
     latest_tag: Option<String>,
     release_notes: Option<String>,
     _updater_url: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        download_and_update_resources_blocking(app, url, latest_tag, release_notes)
+    })
+    .await
+    .map_err(|err| format!("Resources update task failed: {err}"))?
+}
+
+fn download_and_update_resources_blocking(
+    app: tauri::AppHandle,
+    url: String,
+    latest_tag: Option<String>,
+    release_notes: Option<String>,
 ) -> Result<String, String> {
     let resources_dir = resolve_resources_dir()?;
     fs::create_dir_all(&resources_dir).map_err(|err| err.to_string())?;
@@ -10175,6 +10529,40 @@ mod character_mod_cleanup_tests {
     }
 
     #[test]
+    fn resources_update_copies_all_silver_palace_catalogs() {
+        let root = unique_temp_dir("silver_palace_catalog_update_test");
+        let extracted = root.join("extracted");
+        let resources = root.join("resources");
+        fs::create_dir_all(&extracted).expect("create extracted resources");
+        fs::create_dir_all(&resources).expect("create installed resources");
+
+        for category in SILVER_PALACE_CATEGORY_KEYS {
+            let file_name = format!("{category}_sp.json");
+            fs::write(
+                extracted.join(&file_name),
+                format!("[{{\"id\":\"{category}\"}}]"),
+            )
+            .expect("write incoming Silver Palace catalog");
+        }
+        fs::write(extracted.join("ui_gi.json"), "[{\"id\":\"gi-ui\"}]")
+            .expect("write unrelated catalog");
+
+        sync_resources_with_cleanup(&extracted, &resources).expect("sync resources");
+
+        for category in SILVER_PALACE_CATEGORY_KEYS {
+            let file_name = format!("{category}_sp.json");
+            assert_eq!(
+                fs::read_to_string(resources.join(file_name)).expect("read installed catalog"),
+                format!("[{{\"id\":\"{category}\"}}]")
+            );
+            let items = collect_category_items(&resources, &json!({}), "sp", category);
+            assert_eq!(items.first().map(|item| item.0.as_str()), Some(category));
+        }
+        assert!(!resources.join("ui_gi.json").exists());
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
     fn game_preset_restores_mod_states_across_characters_and_categories() {
         let root = unique_temp_dir("game_preset_scope_test");
         let first_character = root.join("characters").join("character-a");
@@ -10190,6 +10578,7 @@ mod character_mod_cleanup_tests {
             .expect("create disabled weapon mod");
 
         let changed = apply_game_mod_states(
+            "gi",
             &root,
             &[
                 GameModPresetEntry {
@@ -10221,6 +10610,7 @@ mod character_mod_cleanup_tests {
         fs::create_dir_all(first_character.join("new-mod-not-in-preset"))
             .expect("create mod not included in preset");
         apply_game_mod_states(
+            "gi",
             &root,
             &[GameModPresetEntry {
                 path: "characters/character-a/keep-enabled".to_string(),

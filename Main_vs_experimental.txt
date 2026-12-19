@@ -1,0 +1,16 @@
+Shared by main and experimental
+- Silver Palace game support
+  - Game ID: sp
+  - Categories: characters, npc, objects, ui, weapons; no BufferValues category
+  - Catalogs: characters_sp.json, addedCharacters_sp.json, npc_sp.json, objects_sp.json, ui_sp.json, weapons_sp.json
+  - PAK mods are detected recursively beneath item folders and displayed using their mod-folder name
+  - Enabled PAK: zzz_AshleyNPCBody_7_P.pak
+  - Disabled PAK: zzz_AshleyNPCBody_7_P.pak.disabled
+  - Toggling and preset restore rename the PAK between .pak and .pak.disabled
+  - Open targets the PAK's containing mod folder
+  - Silver Palace mod-root folders are expected below Silver Palace\SilverPalace\Content\Paks, such as AuroraMods or ~mods
+  - GameBanana: https://gamebanana.com/games/24145; categories: Skins, Other/Misc, Gameplay
+
+Experimental only
+- Experimental remains a local executable with no installer
+- Experimental keeps its separate icon and application identity

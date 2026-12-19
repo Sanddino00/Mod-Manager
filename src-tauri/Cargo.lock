@@ -2515,6 +2515,7 @@ dependencies = [
  "ddsfile",
  "image",
  "image_dds",
+ "indexmap 1.9.3",
  "serde",
  "serde_json",
  "tauri",

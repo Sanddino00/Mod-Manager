@@ -1,0 +1,3 @@
+General changes
+- Resources updates now run in a background task so the app UI stays responsive while downloading, extracting, and replacing resources.
+- Silver Palace support is now included in the main app, matching the experimental version: GameBanana categories, PAK mod discovery and toggling, preset support, and no BufferValues folder.
