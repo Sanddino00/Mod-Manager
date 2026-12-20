@@ -65,6 +65,8 @@ Supported Games:
  
 - Zenless Zone Zero
 
+- Silver Palace
+
 - Arknights Endfield
 
 Screenshoots:
