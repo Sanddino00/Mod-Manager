@@ -36,7 +36,7 @@ Usefull infos:
 
 - You can show / hide tabs to clear up the navigation bar
 
-- you can add mods either by drag and drop or by clicking the yellow / orange button in the modding sites and cloud tab. The button lets you choose a zip, rar etc, destination and a preview image (You can skip this by clicking cancel). After Installing it will delete the rar. Drag and drop works for unzipped folders only right now.
+- you can add mods either by drag and drop or by clicking the yellow / orange button in the modding sites, downloads and cloud tab etc. The button lets you choose a zip, rar etc, destination and a preview image (You can skip this by clicking cancel). After Installing it will delete the rar. Drag and drop works for unzipped folders only right now.
 
 
 
